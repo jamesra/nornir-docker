@@ -14,6 +14,9 @@ shift $((OPTIND-1))
 S=$1; L=$2; DONE=$3; shift 3; PATTERNS=("$@")
 [ -n "$S" ] && [ -n "$L" ] && [ -n "$DONE" ] || { echo "usage: see header" >&2; exit 2; }
 FAIL='STOPPED|FAILED|Traceback|OCI runtime|Error response|No such container|Killed|MemoryError'
+# Recovered GPU OOMs (StosBrute pair retry / NumPy fallback, AssembleTiles strip retry) quote MemoryError but are
+# warnings, not failures (false FAILED on RC1, 2026-11-21). A real failure still ends in a Traceback or FAILED line.
+NOTFAIL='GPU (still )?out of memory'
 N="$(cd "$(dirname "$0")" && pwd)/notify_session.sh"
 declare -A pos
 logs(){ local p f; for p in "${PATTERNS[@]}"; do for f in $p; do [ -f "$f" ] && echo "$f"; done; done | sort -u; }
@@ -27,7 +30,7 @@ done_now(){
 while true; do
   hits=""
   while IFS= read -r f; do
-    h=$(tail -c +$(( ${pos[$f]:-0} + 1 )) "$f" | grep -E "$FAIL" | head -3 | sed "s|^|$(basename "$f"): |")
+    h=$(tail -c +$(( ${pos[$f]:-0} + 1 )) "$f" | grep -E "$FAIL" | grep -v -E "$NOTFAIL" | head -3 | sed "s|^|$(basename "$f"): |")
     pos[$f]=$(stat -c %s "$f"); [ -n "$h" ] && hits+="$h"$'\n'
   done < <(logs)
   if [ -n "$hits" ]; then
