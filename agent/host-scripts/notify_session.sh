@@ -7,6 +7,9 @@ S=$1; T=$2; LOG=${NORNIR_NOTIFY_LOG:-${NORNIR_DOCKER_USER_ROOT:-/srv/docker}/Log
 mkdir -p "$(dirname "$LOG")"
 [ -n "$S" ] && [ -n "$T" ] || { echo "usage: $0 <session> <text>" >&2; exit 2; }
 cd /tmp || exit 1
+# tmux sessions started after a reboot lack ~/.local/bin (where claude lives): every notice failed with
+# "timeout: failed to execute process" and no watcher alert arrived for hours (srv, 2026-11-21).
+export PATH="$PATH:$HOME/.local/bin"
 out=$(timeout 300 claude -p "Use the SendMessage tool to send this exact text to the session named \"$S\" (run ListAgents first if the name doesn't resolve). Text:
 $T
 Reply with only OK or the error." --allowedTools 'SendMessage,ListAgents,ToolSearch' 2>&1)
