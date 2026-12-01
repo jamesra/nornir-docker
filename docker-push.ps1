@@ -10,6 +10,13 @@
   skipped with a warning when you push the default set, and is an error when
   you named that image.
 
+  prod and cupy are release images: their org.opencontainers.image.version and
+  .revision labels must equal this checkout's VERSION and git HEAD. If any
+  selected one does not (a failed or partial build left an older image), nothing
+  is tagged or pushed and the script fails, unless -Force. After each push the
+  GHCR tag's digest is read back and must match the local image, or the script
+  fails.
+
   Requires docker login to ghcr.io first (PAT with write:packages).
 
   Catalogue (short name accepted by -Images):
@@ -53,7 +60,8 @@
   Show this help and exit. `-?` does the same.
 
 .PARAMETER Force
-  Push selected images even when the remote digest already matches.
+  Push selected images even when the remote digest already matches, and push
+  release images whose labels do not match VERSION and HEAD (with a warning).
 
 .PARAMETER DryRun
   Print docker tag/push commands without running them. Still skips unchanged
@@ -256,12 +264,14 @@ function Get-PushCatalogue {
             Aliases = @('prod', 'nornir:prod')
             Rebuild = 'docker-build.ps1 -Images prod'
             Groups = @('backend')
+            CheckFresh = $true
         },
         @{
             Key = 'cupy'; Local = 'nornir:cupy'; RemoteRepo = $nornir; Floating = 'cupy'; VersionTag = "cupy-$Version"
             Aliases = @('cupy', 'nornir:cupy')
             Rebuild = 'docker-build.ps1 -Images cupy'
             Groups = @('backend')
+            CheckFresh = $true
         },
         @{
             Key = 'dashboard'; Local = 'nornir-dashboard:latest'; RemoteRepo = "ghcr.io/$OwnerName/nornir-dashboard"; Floating = 'latest'; VersionTag = $Version
@@ -350,6 +360,8 @@ function Get-ImagePushPlan {
         PushVersion = $false
         Action = 'skip'
         RevisionProblem = ''
+        StaleProblem = ''
+        RepoDigests = @()
     }
     $repoDigests = Get-LocalRepoDigests -LocalTag $Item.Local
     if ($null -eq $repoDigests) {
@@ -367,6 +379,18 @@ function Get-ImagePushPlan {
     $getLabel = { param($n) if ($labelsJson -match ('"' + [regex]::Escape($n) + '":"([^"]*)"')) { $Matches[1] } else { '' } }
     $plan.Revision = & $getLabel 'org.opencontainers.image.revision'
     $plan.Built = & $getLabel 'org.opencontainers.image.created'
+    $plan.RepoDigests = @($repoDigests)
+    if ($Item.CheckFresh) {
+        # 2026-12-01: a failed build left the 1.7.18 images in place and the push tagged them as 1.7.19.
+        # A release image must carry this checkout's VERSION and HEAD, or it is a leftover from an older build.
+        $imageVersion = & $getLabel 'org.opencontainers.image.version'
+        if ($imageVersion -ne $ver) {
+            $plan.StaleProblem = "image version label is '$imageVersion' but VERSION is '$ver'"
+        }
+        elseif ($plan.Revision -ne $RepoHead) {
+            $plan.StaleProblem = "image revision label is '$($plan.Revision)' but this checkout is at '$RepoHead'"
+        }
+    }
     if ($Item.VersionFrom -eq 'revision') {
         if ([string]::IsNullOrWhiteSpace($plan.Revision)) {
             $plan.RevisionProblem = 'no org.opencontainers.image.revision label'
@@ -426,6 +450,12 @@ function Get-ImagePushPlan {
         $plan.Action = "refuse ($($plan.RevisionProblem); rebuild from a clean checkout or -Force)"
         return $plan
     }
+    if ($plan.StaleProblem -and -not $Force) {
+        $plan.PushFloating = $false
+        $plan.PushVersion = $false
+        $plan.Action = "refuse (stale: $($plan.StaleProblem); rebuild with $($plan.Rebuild))"
+        return $plan
+    }
     if ($plan.PushFloating -and $plan.PushVersion) {
         $plan.Action = 'push'
     }
@@ -461,6 +491,28 @@ function Write-ImageAgeWarning {
     }
 }
 
+function Assert-PushedTagMatchesLocal {
+    <# After a push, fail unless the GHCR tag's digest is one of the local image's RepoDigests. #>
+    param(
+        [Parameter(Mandatory)]$Plan,
+        [Parameter(Mandatory)][string]$Tag
+    )
+    if ($DryRun) {
+        return
+    }
+    $reference = "$($Plan.RemoteRepo):$Tag"
+    $remote = Get-GhcrTagDigest -Reference $reference
+    $localDigests = Get-LocalRepoDigests -LocalTag $Plan.Local
+    if (-not (Test-RemoteDigestMatchesLocal -RemoteRepo $Plan.RemoteRepo -RepoDigests $localDigests -Remote $remote)) {
+        Write-Error ("Pushed $reference but GHCR reports '$($remote.Digest)' ($($remote.Status)), which is not " +
+            "the local image $($Plan.Local) ($($Plan.LocalId)). Local digests: $($localDigests -join ', ')")
+    }
+    Write-Host "  Verified $reference = $($remote.Digest)"
+}
+
+$headOut = & git -C $RepoRoot rev-parse HEAD 2>$null
+$RepoHead = if ($LASTEXITCODE -eq 0 -and $headOut) { ([string]$headOut).Trim() } else { 'unknown' }
+
 $catalogue = Get-PushCatalogue -OwnerName $Owner -Version $ver
 $requested = @()
 if ($Images) { $requested += $Images }
@@ -486,6 +538,18 @@ if ($List) {
     }
     Write-Host 'Not listed: eclipse-mosquitto:2 and nginx (public upstream images).'
     return
+}
+
+# A partial build (one image built, another failed) must not publish half a release: check every selected
+# image before tagging any of them.
+$stale = @($plans | Where-Object { $_.StaleProblem })
+if ($stale.Count) {
+    $lines = $stale | ForEach-Object { "  $($_.Local): $($_.StaleProblem) (rebuild with $($_.Rebuild))" }
+    if (-not $Force) {
+        Write-Error ("Not pushing anything: these images were not built from this checkout (failed or partial build?)`n" +
+            ($lines -join "`n"))
+    }
+    Write-Warning ("-Force: pushing images not built from this checkout`n" + ($lines -join "`n"))
 }
 
 $pushed = 0
@@ -522,6 +586,7 @@ foreach ($plan in $plans) {
         $remote = "$($plan.RemoteRepo):$($plan.Floating)"
         Invoke-NornirDockerCli -DockerCliArgs @('tag', $plan.Local, $remote)
         Invoke-NornirDockerCli -DockerCliArgs @('push', $remote)
+        Assert-PushedTagMatchesLocal -Plan $plan -Tag $plan.Floating
         $pushed++
     }
     else {
@@ -531,6 +596,7 @@ foreach ($plan in $plans) {
         $remote = "$($plan.RemoteRepo):$($plan.VersionTag)"
         Invoke-NornirDockerCli -DockerCliArgs @('tag', $plan.Local, $remote)
         Invoke-NornirDockerCli -DockerCliArgs @('push', $remote)
+        Assert-PushedTagMatchesLocal -Plan $plan -Tag $plan.VersionTag
         $pushed++
     }
     elseif ([string]::IsNullOrWhiteSpace($plan.VersionTag)) {
@@ -542,7 +608,7 @@ foreach ($plan in $plans) {
     Write-Host ''
 }
 
-Write-Host "Done. Pushed $pushed tag(s), skipped $skipped image(s). ghcr.io/$Owner VERSION=$ver."
+Write-Host "Done. Pushed and verified $pushed tag(s), skipped $skipped image(s). ghcr.io/$Owner VERSION=$ver."
 if ($pushed -gt 0) {
     Write-Host "On the appliance, confirm a NEW digest:"
     Write-Host "  docker pull ghcr.io/$Owner/nornir:cupy"
