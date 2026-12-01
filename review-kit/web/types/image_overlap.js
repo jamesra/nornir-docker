@@ -294,7 +294,7 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires) {
   speed.addEventListener("input", () => { period = +speed.value; build(); });
   const latest = ctx.latest;
   const pick = versions.map(v => el("button", {
-    type: "button", "data-choice": "version", class: latest && latest.answer === "version" && latest.data.label === v.label ? "chosen" : null,
+    type: "button", "data-choice": "version", "data-label": v.label, class: latest && latest.answer === "version" && latest.data.label === v.label ? "chosen" : null,
     text: `${v.label} is right`, onclick: () => ctx.answer("version", { label: v.label }),
   }));
   pick.push(el("button", { type: "button", "data-choice": "all wrong", class: latest && latest.answer === "all wrong" ? "chosen" : null,

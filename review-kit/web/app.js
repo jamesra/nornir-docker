@@ -289,7 +289,9 @@ async function questionPage(q, opts) {
         status.className = "status ok";
         status.textContent = `saved: ${describeAnswer({ ...body, at: new Date().toLocaleTimeString() })}`;
         card.classList.toggle("answered", r.status === "answered");
-        card.querySelectorAll("button[data-choice]").forEach(b => b.classList.toggle("chosen", b.dataset.choice === value));
+        // Buttons sharing an answer value (one per version) also carry data-label: only the pressed one is chosen.
+        card.querySelectorAll("button[data-choice]").forEach(b => b.classList.toggle("chosen",
+          b.dataset.choice === value && (b.dataset.label === undefined || (data && data.label) === b.dataset.label)));
         renderNav().catch(() => { /* the nav refreshes on the next page */ });
         if (opts.onAnswered) opts.onAnswered(r);
         return r;
@@ -393,7 +395,20 @@ async function singlePage(id) {
   const q = await api(`/api/questions/${id}`);
   crumbs({ text: q.subject.volume, href: `/v/${encodeURIComponent(q.subject.volume)}/` },
     { text: (projectOf(q.project) || { title: q.project }).title, href: `/p/${encodeURIComponent(q.project)}/` }, { text: id });
-  return questionPage(q, {});
+  // Answering a question opened from a list or the navigation pane moves on to the next open question of the same
+  // category (type, and transform kind for image_overlap), as /next does.
+  return questionPage(q, {
+    onAnswered: async r => {
+      try { sessionStorage.setItem("review-last-answered", q.id); } catch { /* storage blocked */ }
+      if (r.status === "open") return;
+      const p = new URLSearchParams({ type: q.type });
+      if (q.type === "image_overlap" && q.subject.transform && q.subject.transform.kind) p.set("transform_kind", q.subject.transform.kind);
+      const open = (await api(`/api/questions?status=open&held=0&${p}`)).questions.filter(x => x.id !== q.id);
+      const next = open.find(x => x.id > q.id) || open[0];
+      if (next) p.set("at", next.id);
+      setTimeout(() => { location.href = `/next?${p}`; }, 700);
+    },
+  });
 }
 
 // /next?volume=&project=&type=&section=&at=<id>: the open questions in order, one at a time.
