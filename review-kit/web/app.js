@@ -54,6 +54,85 @@ async function typeModule(name) {
   return modules[name];
 }
 
+// ---- navigation pane (James, 2026-12-01) ------------------------------------------------------------------------
+// Two views of every question: "By type" (default; a type's link reviews its open questions one after another) and
+// "By volume" (volume, then the session that asked, then its questions). Marks: ✓ answered, ? answered with a
+// note (kicked back to the session), ○ open, ⏸ held.
+let currentQuestion = null;
+const navEl = document.getElementById("nav");
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage blocked: not remembered */ } },
+};
+
+function questionMark(q) {
+  if (q.latest && q.latest.note) return ["?", "mark kick", "answered with a note: back to the session"];
+  if (q.status === "answered") return ["✓", "mark done", "answered"];
+  if (q.held) return ["⏸", "mark held", "held: " + ((q.blocked_by || {}).text || "")];
+  return ["○", "mark open", "open"];
+}
+
+function navItem(q) {
+  const [m, cls, tip] = questionMark(q);
+  const secs = (q.subject.sections || []).join("–");
+  // Items that only repeat the sections ("section 361") add nothing next to "§360–361".
+  const what = [q.subject.volume, ...(q.subject.items || []).filter(i => !/^section \d+$/.test(i))].join(" ");
+  return el("li", {},
+    el("a", { href: `/q/${q.id}`, class: q.id === currentQuestion ? "current" : null, title: `${q.prompt}\n(${tip})` },
+      el("span", { class: cls, text: m }), " ",
+      el("span", { class: "qid", text: q.id.replace(/^q0*/, "#") }), " ",
+      what, secs ? el("span", { class: "sec", text: " §" + secs }) : null));
+}
+
+function navGroup(key, title, extra, questions, children) {
+  const open = store.get("nav-open:" + key, "1") === "1";
+  const d = el("details", { open });
+  d.addEventListener("toggle", () => store.set("nav-open:" + key, d.open ? "1" : "0"));
+  const openCount = questions.filter(q => q.status === "open" && !q.held).length;
+  d.append(el("summary", {}, el("span", { class: "gtitle", text: title }),
+    el("span", { class: "gcount", text: ` ${openCount} open / ${questions.length}` }), extra),
+    children || el("ul", {}, questions.map(navItem)));
+  return d;
+}
+
+async function renderNav() {
+  const all = (await api("/api/questions")).questions.filter(q => q.status !== "withdrawn" && q.status !== "superseded");
+  const view = store.get("nav-view", "type");
+  const tabs = el("div", { class: "navtabs" },
+    ...[["type", "By type"], ["volume", "By volume"]].map(([v, label]) =>
+      el("button", { type: "button", class: v === view ? "toggled" : null, text: label,
+        onclick: () => { store.set("nav-view", v); renderNav(); } })));
+  const groups = new Map();
+  const add = (k, q) => { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q); };
+  let tree;
+  if (view === "type") {
+    all.forEach(q => add(q.type, q));
+    tree = [...groups].map(([t, qs]) => {
+      const n = qs.filter(q => q.status === "open" && !q.held).length;
+      const review = n ? el("a", { class: "review", href: `/next?type=${encodeURIComponent(t)}`, text: "review →",
+        title: `Answer the ${n} open ${t} questions one after another` }) : null;
+      return navGroup("t:" + t, (TYPES[t] || {}).title || t, review, qs);
+    });
+  } else {
+    all.forEach(q => add(q.subject.volume, q));
+    tree = [...groups].map(([v, qs]) => {
+      const bySession = new Map();
+      qs.forEach(q => { const s = q.owner || "(no session)"; if (!bySession.has(s)) bySession.set(s, []); bySession.get(s).push(q); });
+      const sessions = [...bySession].map(([s, sq]) => navGroup(`v:${v}:${s}`, s, null, sq));
+      return navGroup("v:" + v, v, null, qs, el("div", { class: "sub" }, sessions));
+    });
+  }
+  navEl.replaceChildren(tabs, all.length ? el("div", { class: "tree" }, tree) : el("p", { class: "muted", text: "No questions." }));
+  const cur = navEl.querySelector("a.current");
+  if (cur) cur.scrollIntoView({ block: "nearest" });
+}
+
+document.getElementById("navtoggle").addEventListener("click", e => {
+  const shown = document.body.classList.toggle("navshown");
+  e.currentTarget.setAttribute("aria-expanded", String(shown));
+});
+navEl.addEventListener("click", e => { if (e.target.closest("a")) document.body.classList.remove("navshown"); });
+
 function crumbs(...links) {
   const c = document.getElementById("crumbs");
   c.replaceChildren(...links.flatMap((l, i) => [i ? " › " : "", l.href ? el("a", { href: l.href, text: l.text }) : l.text]));
@@ -176,6 +255,7 @@ function genericView(q, ctx) {
 }
 
 async function questionPage(q, opts) {
+  currentQuestion = q.id;
   const project = projectOf(q.project);
   const t = TYPES[q.type] || { title: q.type };
   const card = el("article", { class: "card" + (q.status === "answered" ? " answered" : "") });
@@ -202,6 +282,7 @@ async function questionPage(q, opts) {
         status.textContent = `saved: ${describeAnswer({ ...body, at: new Date().toLocaleTimeString() })}`;
         card.classList.toggle("answered", r.status === "answered");
         card.querySelectorAll("button[data-choice]").forEach(b => b.classList.toggle("chosen", b.dataset.choice === value));
+        renderNav().catch(() => { /* the nav refreshes on the next page */ });
         if (opts.onAnswered) opts.onAnswered(r);
         return r;
       } catch (e) {
@@ -358,6 +439,7 @@ async function route() {
   else if ((m = path.match(/^\/q\/(q[0-9]+)\/?$/))) parts = await singlePage(m[1]);
   else parts = [el("p", { class: "err", text: "Unknown page" })];
   main.replaceChildren(...parts.filter(Boolean));
+  await renderNav().catch(e => navEl.replaceChildren(el("p", { class: "err", text: "Questions list failed: " + e.message })));
 }
 
 route().catch(e => main.replaceChildren(el("p", { class: "err", text: "Could not load: " + e.message })));

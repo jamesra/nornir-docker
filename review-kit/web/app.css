@@ -11,11 +11,11 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; padding: 0 16px 80px; }
 a { color: var(--accent); }
 header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line);
-  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 8px 0; max-width: 1600px; margin: 0 auto; }
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 8px 0; }
 header.top .home { font-weight: 700; text-decoration: none; color: var(--ink); }
 header.top .nextlink { margin-left: auto; }
 #crumbs { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-main { max-width: 1600px; margin: 12px auto 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+main { max-width: 1600px; margin: 12px 0 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 h1 { margin: 0; font-size: 1.35rem; } h2 { margin: 0; font-size: 1.15rem; } h3 { margin: 8px 0 4px; font-size: 1rem; }
 .muted, .meta { color: var(--muted); } .meta { font-size: .9rem; overflow-wrap: anywhere; }
 .card { background: var(--card); border-radius: 10px; padding: 14px; border: 2px solid transparent; min-width: 0; }
@@ -78,3 +78,30 @@ select { font: inherit; padding: 6px; border-radius: 8px; min-height: 40px; }
 .placement.overlay { position: fixed; inset: 0; z-index: 50; }
 .placement:fullscreen h3, .placement.overlay h3 { display: none; }
 .placement:fullscreen .stage, .placement.overlay .stage { flex: 1 1 auto; height: auto; min-height: 240px; }
+/* navigation pane: left column on wide screens, a drawer on phones */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+#nav { display: none; }
+#navtoggle { min-height: 36px; padding: 4px 10px; }
+@media (min-width: 900px) {
+  .layout { grid-template-columns: 300px minmax(0, 1fr); }
+  #nav { display: block; position: sticky; top: 60px; max-height: calc(100vh - 70px); overflow: auto; margin-top: 12px; }
+  #navtoggle { display: none; }
+}
+body.navshown #nav { display: block; position: fixed; inset: 52px 0 0 0; z-index: 40; background: var(--bg); overflow: auto;
+  padding: 8px 16px 40px; }
+.navtabs { display: flex; gap: 6px; margin-bottom: 6px; }
+.navtabs button { min-height: 34px; padding: 4px 10px; font-size: .9rem; }
+#nav details { margin: 2px 0; }
+#nav summary { cursor: pointer; padding: 3px 0; font-weight: 600; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+#nav .sub { padding-left: 12px; }
+#nav .sub summary { font-weight: 500; }
+#nav .gcount { color: var(--muted); font-weight: 400; font-size: .85rem; }
+#nav .review { margin-left: auto; font-weight: 400; font-size: .9rem; }
+#nav ul { list-style: none; margin: 0; padding: 0 0 0 10px; }
+#nav li a { display: block; padding: 3px 6px; border-radius: 6px; text-decoration: none; color: var(--ink); font-size: .9rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#nav li a:hover { background: var(--card); }
+#nav li a.current { background: var(--goal); outline: 1px solid var(--accent); }
+#nav .qid, #nav .sec { color: var(--muted); }
+.mark { display: inline-block; width: 1.1em; text-align: center; font-weight: 700; }
+.mark.done { color: var(--ok); } .mark.kick { color: #d4a000; } .mark.open, .mark.held { color: var(--muted); }

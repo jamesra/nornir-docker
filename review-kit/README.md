@@ -30,6 +30,9 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
     - `/p/<project>/`;
     - `/q/<id>`;
     - `/next?volume=&project=&type=&section=`: the open questions in order.
+  - Navigation pane (left; a drawer on phones), two views: "By type" (default; "review →" opens `/next?type=`,
+    which moves to the next open question of that type after each answer) and "By volume" (volume, then the
+    session that asked, `owner`). Marks: ✓ answered, ? answered with a note (back to the session), ○ open, ⏸ held.
 - **Hidden after an answer:**
   - Answered questions leave the lists and `/next`; `/q/<id>` still opens them.
   - They are removed, and archived to `archive/answers-<yyyy-mm>.jsonl`, in either of these cases:
