@@ -7,18 +7,22 @@
   message listing their answers, notes verbatim, through Notify-Session.ps1. The cursor is saved after each send
   (<NORNIR_DOCKER_USER_ROOT>\Logs\review-kit\watch-cursor.txt), so a restart resends nothing. On the first start
   without a cursor file it begins at the newest answer (old answers are not replayed).
-  Runs on the host (it calls claude); start it in its own console and re-start it after a reboot.
+  Runs on the host (it calls claude). It exits once no question is open and every answer has been sent (James,
+  2026-12-01: "If nothing is open have it turn off the watcher. Restart when a question is open."). The per-user
+  scheduled task "Nornir review watcher starter" (Start-ReviewWatcher.ps1, every 5 minutes and at logon) starts it
+  again when a question is open. Only one copy runs (named mutex Local\NornirReviewWatcher).
 .PARAMETER Server
   Review service URL (default http://192.168.0.6:8097).
 .PARAMETER Dispatcher
-  Session that tracks James's queue; it gets every answer (default 'Dispatcher RC').
+  Session that tracks James's queue; it gets every answer and relays to owners the notifier can't reach (default
+  'git-cb', the local dispatcher as ListAgents names it).
 .EXAMPLE
   Start-Process pwsh -ArgumentList '-NoProfile','-File','D:\src\git\nornir\nornir-docker\agent\host-scripts\Watch-ReviewAnswers.ps1'
 #>
 [CmdletBinding()]
 param(
     [string]$Server = 'http://192.168.0.6:8097',
-    [string]$Dispatcher = 'Dispatcher RC',
+    [string]$Dispatcher = 'git-cb',  # the local dispatcher; headless runs can't see Remote Control sessions
     [int]$IntervalSeconds = 60,
     [int]$QuietSeconds = 120
 )
@@ -29,6 +33,14 @@ $stateDir = Join-Path $root 'Logs\review-kit'
 $null = New-Item -ItemType Directory -Force -Path $stateDir
 $cursorFile = Join-Path $stateDir 'watch-cursor.txt'
 $Host.UI.RawUI.WindowTitle = 'review answers watcher'
+
+$createdNew = $false
+$mutex = [System.Threading.Mutex]::new($true, 'Local\NornirReviewWatcher', [ref]$createdNew)
+if (-not $createdNew) { Write-Host 'another watcher is running; exiting'; exit 0 }
+
+function Get-OpenCount {
+    @((Invoke-RestMethod -Uri "$Server/api/questions?status=open" -TimeoutSec 30).questions).Count
+}
 
 function Get-Answers([int]$since) {
     Invoke-RestMethod -Uri "$Server/api/answers?since=$since&limit=1000" -TimeoutSec 30
@@ -45,6 +57,8 @@ $fetched = $cursor  # read up to here; $cursor (saved) moves only when the messa
 $pending = [System.Collections.Generic.List[object]]::new()
 $firstSeen = $null
 $lastSeen = $null
+$delivered = [System.Collections.Generic.HashSet[string]]::new()  # owners already sent the current pending answers
+$retryAfter = $null
 
 function Format-Answer($a) {
     $where = "$($a.subject.volume)"
@@ -67,26 +81,54 @@ while ($true) {
             $pending.AddRange([object[]]$r.answers)
         }
         $readyAt = if ($lastSeen) { [Math]::Min(($lastSeen.AddSeconds($QuietSeconds) - (Get-Date)).TotalSeconds, ($firstSeen.AddMinutes(10) - (Get-Date)).TotalSeconds) } else { 1 }
-        if ($pending.Count -and $readyAt -le 0) {
-            $byTarget = @{}
+        if ($pending.Count -and $readyAt -le 0 -and (-not $retryAfter -or (Get-Date) -ge $retryAfter)) {
+            # Owners first. The headless notifier can't see Remote Control sessions (2026-12-01: "no session named ..."),
+            # so an owner it can't reach is named in the dispatcher's message for the dispatcher to relay.
+            $byOwner = @{}
             foreach ($a in $pending) {
-                foreach ($t in @($Dispatcher, $a.owner) | Where-Object { $_ } | Select-Object -Unique) {
-                    if (-not $byTarget.ContainsKey($t)) { $byTarget[$t] = [System.Collections.Generic.List[string]]::new() }
-                    $byTarget[$t].Add((Format-Answer $a))
+                if ($a.owner -and $a.owner -ne $Dispatcher) {
+                    if (-not $byOwner.ContainsKey($a.owner)) { $byOwner[$a.owner] = [System.Collections.Generic.List[string]]::new() }
+                    $byOwner[$a.owner].Add((Format-Answer $a))
                 }
             }
-            foreach ($t in $byTarget.Keys) {
-                $text = "James answered $($byTarget[$t].Count) review question(s) on $Server :`n" + ($byTarget[$t] -join "`n") +
+            $unreached = [System.Collections.Generic.List[string]]::new()
+            foreach ($t in $byOwner.Keys) {
+                if ($delivered.Contains($t)) { continue }
+                $text = "James answered $($byOwner[$t].Count) review question(s) on $Server :`n" + ($byOwner[$t] -join "`n") +
                     "`nFull answers: GET $Server/api/answers?since=$cursor"
                 & $notify -Session $t -Text $text
-                Write-Host "$(Get-Date -Format s) sent $($byTarget[$t].Count) answer(s) to $t (exit $LASTEXITCODE)"
+                $ok = $LASTEXITCODE -eq 0
+                Write-Host "$(Get-Date -Format s) $($byOwner[$t].Count) answer(s) to $t : $(if ($ok) { 'sent' } else { 'NOT reachable' })"
+                if ($ok) { [void]$delivered.Add($t) } else { $unreached.Add($t) }
             }
-            $cursor = $fetched
-            Set-Content -Path $cursorFile -Value $cursor
-            $pending.Clear(); $firstSeen = $null; $lastSeen = $null
+            $all = $pending | ForEach-Object { Format-Answer $_ }
+            $text = "James answered $($pending.Count) review question(s) on $Server :`n" + ($all -join "`n") +
+                "`nFull answers: GET $Server/api/answers?since=$cursor"
+            if ($unreached.Count) {
+                $text += "`nNOT delivered to (the headless notifier can't reach them): $($unreached -join ', '). " +
+                    "Please relay each one its answers above."
+            }
+            & $notify -Session $Dispatcher -Text $text
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "$(Get-Date -Format s) $($pending.Count) answer(s) to $Dispatcher : sent (relay for: $($unreached -join ', '))"
+                $cursor = $fetched
+                Set-Content -Path $cursorFile -Value $cursor
+                $pending.Clear(); $delivered.Clear(); $firstSeen = $null; $lastSeen = $null; $retryAfter = $null
+            }
+            else {
+                # Keep the answers and the cursor; owners already reached are not sent them again.
+                $retryAfter = (Get-Date).AddMinutes(5)
+                Write-Host "$(Get-Date -Format s) $Dispatcher NOT reachable; retrying after $($retryAfter.ToString('s'))"
+            }
         }
         elseif (-not $pending.Count) {
             $cursor = $fetched
+        }
+        if (-not $pending.Count -and (Get-OpenCount) -eq 0) {
+            Set-Content -Path $cursorFile -Value $fetched
+            Write-Host "$(Get-Date -Format s) no open questions and nothing to send; exiting"
+            $mutex.ReleaseMutex()
+            exit 0
         }
     }
     catch {
