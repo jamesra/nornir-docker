@@ -20,6 +20,15 @@ $root = if ($env:NORNIR_DOCKER_USER_ROOT) { $env:NORNIR_DOCKER_USER_ROOT } else 
 $log = if ($env:NORNIR_NOTIFY_LOG) { $env:NORNIR_NOTIFY_LOG } else { Join-Path $root 'Logs\nornir-build\notify.log' }
 $null = New-Item -ItemType Directory -Force -Path (Split-Path $log)
 
+# Unattended runs use the long-lived token from `claude setup-token` (James set it as a system variable,
+# 2026-12-01). Processes started before it was set don't have it, so read it from the registry.
+if (-not $env:CLAUDE_CODE_OAUTH_TOKEN) {
+    $env:CLAUDE_CODE_OAUTH_TOKEN = [Environment]::GetEnvironmentVariable('CLAUDE_CODE_OAUTH_TOKEN', 'User')
+    if (-not $env:CLAUDE_CODE_OAUTH_TOKEN) {
+        $env:CLAUDE_CODE_OAUTH_TOKEN = [Environment]::GetEnvironmentVariable('CLAUDE_CODE_OAUTH_TOKEN', 'Machine')
+    }
+}
+
 $prompt = "Use the SendMessage tool to send this exact text to the session named `"$Session`" (run ListAgents first if the name does not resolve). Text:`n$Text`nReply with only OK or the error."
 Push-Location ([System.IO.Path]::GetTempPath())
 try {
