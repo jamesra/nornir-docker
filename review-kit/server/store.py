@@ -183,9 +183,18 @@ class Store:
         self._db.executescript(SCHEMA_SQL)
 
     # ---- volumes and projects ------------------------------------------------------------------------------
+    def _check_name(self, name: object, what: str = "name") -> None:
+        """Raise Invalid unless name is a key ([A-Za-z0-9_.-], 1-80 chars)."""
+        try:
+            validate(name, self._question_schema["definitions"]["key"])
+        except SchemaError as e:
+            raise Invalid(f"bad {what} {str(name)[:40]!r}: use 1-80 of [A-Za-z0-9_.-]") from e
+
     def put_volume(self, name: str, body: dict) -> dict:
         """Create or update a volume's title and description."""
-        validate(name, self._question_schema["definitions"]["key"])
+        self._check_name(name)
+        if not isinstance(body, dict):
+            raise Invalid("a volume is a JSON object")
         title, desc = body.get("title"), body.get("description")
         if not isinstance(title, str) or not title or not isinstance(desc, str) or not desc:
             raise Invalid("a volume needs 'title' and 'description'")
@@ -197,13 +206,15 @@ class Store:
 
     def put_project(self, name: str, body: dict) -> dict:
         """Create or update a project: title, goal (what answering achieves), optional volume and status."""
-        validate(name, self._question_schema["definitions"]["key"])
+        self._check_name(name)
+        if not isinstance(body, dict):
+            raise Invalid("a project is a JSON object")
         title, goal = body.get("title"), body.get("goal")
         volume, status = body.get("volume"), body.get("status", "active")
         if not isinstance(title, str) or not title or not isinstance(goal, str) or not goal:
             raise Invalid("a project needs 'title' and 'goal' (what answering its questions achieves)")
         if volume is not None:
-            validate(volume, self._question_schema["definitions"]["key"])
+            self._check_name(volume, "volume")
         if status not in ("active", "done"):
             raise Invalid("status is 'active' or 'done'")
         with self._lock, self._db:

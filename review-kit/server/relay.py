@@ -31,15 +31,30 @@ CONTENT_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png
                  ".json": "application/json"}
 
 
+def named_entries(batch: dict, field: str) -> list[tuple[str, dict]]:
+    """(name, body) pairs from batch[field]: {name: {...}} or [{"name": ..., ...}]; raise Invalid otherwise."""
+    value = batch.get(field) or {}
+    if isinstance(value, dict):
+        pairs = list(value.items())
+    elif isinstance(value, list) and all(isinstance(v, dict) and isinstance(v.get("name"), str) for v in value):
+        pairs = [(v["name"], {k: x for k, x in v.items() if k != "name"}) for v in value]
+    else:
+        raise Invalid(f"'{field}' is {{name: {{...}}}} or a list of {{'name': ..., ...}} objects")
+    for name, body in pairs:
+        if not isinstance(body, dict):
+            raise Invalid(f"{field} '{name}': expected an object")
+    return pairs
+
+
 def apply_batch(store: Store, batch: object, read_file: Callable[[str], bytes] | None, batch_name: str | None) -> list[str]:
     """Create the batch's volumes and projects, upload {"file"} images, submit its questions; return their ids."""
     if isinstance(batch, list):
         batch = {"questions": batch}
     if not isinstance(batch, dict) or not isinstance(batch.get("questions"), list):
         raise Invalid("a batch is a list of questions or {'volumes'?, 'projects'?, 'questions'}")
-    for name, body in (batch.get("volumes") or {}).items():
+    for name, body in named_entries(batch, "volumes"):
         store.put_volume(name, body)
-    for name, body in (batch.get("projects") or {}).items():
+    for name, body in named_entries(batch, "projects"):
         store.put_project(name, body)
     questions = batch["questions"]
     for q in questions:

@@ -273,6 +273,21 @@ def test_http_flow_and_link_check(server):
     assert call(base + "/api/overview")[0] == 200
 
 
+def test_batch_projects_as_list_or_dict_and_clear_400s(server):
+    base, _ = server
+    body = {"volumes": [{"name": "RC2", "title": "RC2", "description": "d"}],
+            "projects": [{"name": "p2", "volume": "RC2", "title": "P2", "goal": "G"}],
+            "questions": [choose(project="p2")]}
+    code, out = call(base + "/api/batch", body)
+    assert code == 200, out
+    for bad in ({**body, "projects": "p2"}, {**body, "projects": [{"title": "no name"}]},
+                {**body, "projects": {"p3": ["not", "an", "object"]}}, {**body, "volumes": {"bad name!": {}}}):
+        code, out = call(base + "/api/batch", bad)
+        assert code == 400 and b"error" in out, (bad, code, out)
+    assert call(base + "/api/projects/p4", ["x"], "PUT")[0] == 400
+    assert call(base + "/api/volumes/bad%20name", {"title": "t", "description": "d"}, "PUT")[0] == 400
+
+
 class _Index(http.server.SimpleHTTPRequestHandler):
     """Serves a folder with nginx-style autoindex lines, as storage2 does."""
 

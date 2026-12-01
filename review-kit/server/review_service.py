@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import legacy_sets
 import mqtt_lite
+from minischema import SchemaError
 from relay import Relay, apply_batch
 from store import Invalid, NotFound, Store, qid_int
 
@@ -132,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, fn: Any) -> None:
         try:
             fn()
-        except Invalid as e:
+        except (Invalid, SchemaError) as e:
             self._json(400, {"error": str(e)})
         except NotFound as e:
             self._json(404, {"error": str(e)})
