@@ -60,6 +60,8 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
 - **`subject`:**
   - `sections` holds 1 section for a mosaic, 2 for a stos, or none for a volume-wide question.
   - `transform` is what the answers decide; `finalize` matches on it.
+- **`supersedes`** closes the named question as `superseded` when the new one is submitted; there is no need to
+  withdraw it (a later withdraw returns 400 "is superseded").
 - **Images:**
   - A `url` stays live, so link only files James's devices can load, and never overwrite a linked file.
   - A `blob` comes from `POST /api/blobs` (raw bytes plus Content-Type).
