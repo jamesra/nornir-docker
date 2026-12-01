@@ -14,15 +14,16 @@
 .PARAMETER Server
   Review service URL (default http://192.168.0.6:8097).
 .PARAMETER Dispatcher
-  Session that tracks James's queue; it gets every answer and relays to owners the notifier can't reach (default
-  'git-cb', the local dispatcher as ListAgents names it).
+  Session that tracks James's queue (default 'Dispatcher RC'). It gets every answer through
+  <NORNIR_DOCKER_USER_ROOT>\Logs\review-kit\dispatcher-inbox.log (one block per burst; it reads the file each turn,
+  because headless runs can't message Remote Control sessions) and relays to owners the notifier can't reach.
 .EXAMPLE
   Start-Process pwsh -ArgumentList '-NoProfile','-File','D:\src\git\nornir\nornir-docker\agent\host-scripts\Watch-ReviewAnswers.ps1'
 #>
 [CmdletBinding()]
 param(
     [string]$Server = 'http://192.168.0.6:8097',
-    [string]$Dispatcher = 'git-cb',  # the local dispatcher; headless runs can't see Remote Control sessions
+    [string]$Dispatcher = 'Dispatcher RC',
     [int]$IntervalSeconds = 60,
     [int]$QuietSeconds = 120
 )
@@ -32,6 +33,7 @@ $root = if ($env:NORNIR_DOCKER_USER_ROOT) { $env:NORNIR_DOCKER_USER_ROOT } else 
 $stateDir = Join-Path $root 'Logs\review-kit'
 $null = New-Item -ItemType Directory -Force -Path $stateDir
 $cursorFile = Join-Path $stateDir 'watch-cursor.txt'
+$inboxFile = Join-Path $stateDir 'dispatcher-inbox.log'
 $Host.UI.RawUI.WindowTitle = 'review answers watcher'
 
 $createdNew = $false
@@ -108,9 +110,14 @@ while ($true) {
                 $text += "`nNOT delivered to (the headless notifier can't reach them): $($unreached -join ', '). " +
                     "Please relay each one its answers above."
             }
-            & $notify -Session $Dispatcher -Text $text
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "$(Get-Date -Format s) $($pending.Count) answer(s) to $Dispatcher : sent (relay for: $($unreached -join ', '))"
+            $written = $false
+            try {
+                Add-Content -Path $inboxFile -Value "===== $(Get-Date -Format s) for $Dispatcher`n$text`n" -Encoding utf8
+                $written = $true
+            }
+            catch { Write-Host "$(Get-Date -Format s) could not write $inboxFile : $($_.Exception.Message)" }
+            if ($written) {
+                Write-Host "$(Get-Date -Format s) $($pending.Count) answer(s) to $Dispatcher : written to the inbox file (relay for: $($unreached -join ', '))"
                 $cursor = $fetched
                 Set-Content -Path $cursorFile -Value $cursor
                 $pending.Clear(); $delivered.Clear(); $firstSeen = $null; $lastSeen = $null; $retryAfter = $null
@@ -118,7 +125,7 @@ while ($true) {
             else {
                 # Keep the answers and the cursor; owners already reached are not sent them again.
                 $retryAfter = (Get-Date).AddMinutes(5)
-                Write-Host "$(Get-Date -Format s) $Dispatcher NOT reachable; retrying after $($retryAfter.ToString('s'))"
+                Write-Host "$(Get-Date -Format s) dispatcher inbox not written; retrying after $($retryAfter.ToString('s'))"
             }
         }
         elseif (-not $pending.Count) {
