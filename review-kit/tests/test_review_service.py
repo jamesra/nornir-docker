@@ -1,0 +1,328 @@
+"""Tests of the review service: formats, type registry, answers, feed, holds, finalize, cleanup, relay, HTTP."""
+from __future__ import annotations
+
+import datetime
+import functools
+import http.server
+import json
+import os
+import shutil
+import sys
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "server"))
+
+import relay as relay_mod
+import review_service
+import store as store_mod
+from store import Invalid, Store, qid_int
+
+PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+       b"\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82")
+
+
+@pytest.fixture
+def dirs(tmp_path):
+    """A writable copy of schema/ and web/ (so tests can add a type) and an empty data folder."""
+    shutil.copytree(os.path.join(ROOT, "schema"), tmp_path / "schema")
+    shutil.copytree(os.path.join(ROOT, "web"), tmp_path / "web")
+    (tmp_path / "data").mkdir()
+    return tmp_path
+
+
+@pytest.fixture
+def store(dirs):
+    s = Store(str(dirs / "data"), str(dirs / "schema"), str(dirs / "web"), check_links=False)
+    s.put_volume("RC2", {"title": "Rabbit retina 2", "description": "2 nm TEM"})
+    s.put_project("rc2-11", {"volume": "RC2", "title": "RC2 section 11 rescue", "goal": "Fix tile placement"})
+    s.put_project("naming", {"title": "Training set naming", "goal": "Decide the v4 name"})
+    return s
+
+
+def blob(store: Store) -> str:
+    return store.put_blob(PNG, "image/png")
+
+
+def overlap(store: Store, **extra) -> dict:
+    b = blob(store)
+    q = {"schema": "review.question/1", "type": "image_overlap", "project": "rc2-11",
+         "subject": {"volume": "RC2", "sections": [11], "transform": {"kind": "mosaic", "name": "Grid.mosaic"}},
+         "prompt": "How do 115 and 116 overlap?", "description": "Tile pair seam", "images": {"a": {"blob": b}, "b": {"blob": b}},
+         "payload": {"a": {"image": "a", "ds": 4}, "b": {"image": "b", "ds": 4}, "extra_field": {"kept": True}}}
+    q.update(extra)
+    return q
+
+
+def choose(project: str = "naming", volume: str = "RC2", **extra) -> dict:
+    q = {"schema": "review.question/1", "type": "choose_one", "project": project, "subject": {"volume": volume},
+         "prompt": "Keep v4?", "description": "Training set naming", "payload": {}}
+    q.update(extra)
+    return q
+
+
+# ---- formats ---------------------------------------------------------------------------------------------------
+def test_envelope_rejects(store):
+    for bad, why in [({**choose(), "description": ""}, "length"), ({k: v for k, v in choose().items() if k != "description"}, "description"),
+                     (choose(project="nope"), "unknown project"), ({**choose(), "type": "nope"}, "unknown question type"),
+                     ({**choose(), "surprise": 1}, "unexpected")]:
+        with pytest.raises(Invalid, match=why):
+            store.submit([bad])
+    with pytest.raises(Invalid, match="not in 'images'"):
+        store.submit([overlap(store, images={})])
+    with pytest.raises(Invalid, match="belongs to volume"):
+        store.submit([overlap(store, subject={"volume": "RC1"})])
+
+
+def test_payload_defaults_and_extra_fields_kept(store):
+    [yes_no, pair] = store.submit([choose(), overlap(store)])
+    q = store.question(qid_int(yes_no))
+    assert [o["value"] for o in q["payload"]["options"]] == ["yes", "no"]
+    p = store.question(qid_int(pair))
+    assert p["payload"]["extra_field"] == {"kept": True} and p["payload"]["allow"] == ["translate"]
+
+
+def test_all_or_nothing(store):
+    with pytest.raises(Invalid, match="question 1"):
+        store.submit([choose(), {**choose(), "type": "nope"}])
+    assert store.find() == []
+
+
+def test_new_type_from_files_only(dirs, store):
+    (dirs / "schema" / "types" / "rate.json").write_text(json.dumps({
+        "type": "rate", "title": "Rate", "description": "Rate it",
+        "payload": {"type": "object"}, "answers": [{"value": "good", "label": "Good"}]}))
+    assert "rate" in store.types.all() and store.types.all()["rate"]["has_view"] is False
+    [i] = store.submit([{**choose(), "type": "rate"}])
+    store.answer(qid_int(i), {"answer": "good"})
+    with pytest.raises(Invalid, match="one of"):
+        store.answer(qid_int(i), {"answer": "bad"})
+    assert store.types.all()["image_overlap"]["has_view"] is True
+
+
+# ---- answers ---------------------------------------------------------------------------------------------------
+def test_choose_one_other_needs_note_and_latest_wins(store):
+    [i] = store.submit([choose(payload={"options": [{"value": "a", "label": "Pyre"}, {"value": "b", "label": "Leave"}]})])
+    n = qid_int(i)
+    with pytest.raises(Invalid, match="needs a note"):
+        store.answer(n, {"answer": "other"})
+    store.answer(n, {"answer": "a", "note": "if there is a copy on Y:"})
+    store.answer(n, {"answer": "other", "note": "Neither: re-import it first.\nThen ask again."})
+    q = store.question(n)
+    assert q["status"] == "answered" and q["latest"]["answer"] == "other"
+    assert q["latest"]["note"] == "Neither: re-import it first.\nThen ask again."
+    assert [a["answer"] for a in q["answers"]] == ["a", "other"]
+
+
+def test_overlap_answer_data_checked(store):
+    [i] = store.submit([overlap(store)])
+    n = qid_int(i)
+    with pytest.raises(Invalid, match="transform"):
+        store.answer(n, {"answer": "placed"})
+    store.answer(n, {"answer": "placed", "data": {"transform": {"translate": [12, -340]}}})
+    assert store.question(n)["latest"]["data"]["transform"]["translate"] == [12, -340]
+
+
+def test_closeup_and_progress_keep_open(store):
+    b = blob(store)
+    [ap, task] = store.submit([
+        {**choose(), "type": "approve_images", "images": {"m": {"blob": b}}, "payload": {"frames": [{"label": "v8", "image": "m"}]}},
+        {**choose(), "type": "task", "payload": {"instructions": "Fix in Pyre", "items": [{"id": "1", "label": "258-259"}]}}])
+    store.answer(qid_int(ap), {"answer": "closeup", "data": {"point": [100, 200], "frame": "v8", "radius": 50}})
+    assert store.question(qid_int(ap))["status"] == "open"
+    store.answer(qid_int(task), {"answer": "progress", "data": {"items": {"1": "saved"}}})
+    assert store.question(qid_int(task))["status"] == "open"
+    store.answer(qid_int(task), {"answer": "done", "data": {"items": {"1": "saved"}}})
+    assert store.question(qid_int(task))["status"] == "answered"
+    [follow] = store.submit([{**choose(), "parent": ap}])
+    assert store.question(qid_int(ap))["children"] == [follow]
+
+
+def test_withdraw_and_supersede(store):
+    [a, b] = store.submit([choose(), choose()])
+    store.set_status(qid_int(a), "withdrawn")
+    with pytest.raises(Invalid, match="withdrawn"):
+        store.answer(qid_int(a), {"answer": "yes"})
+    [c] = store.submit([choose(supersedes=b)])
+    assert store.question(qid_int(b))["status"] == "superseded"
+    assert [q["id"] for q in store.find(status="open")] == [c]
+
+
+def test_held_until_released_or_blocker_answered(store):
+    [blocker] = store.submit([choose()])
+    [by_q, by_text] = store.submit([choose(blocked_by={"text": "after 204", "question": blocker}),
+                                    choose(blocked_by={"text": "after the v8 install", "dispatcher_item": 204})])
+    open_ids = lambda: [q["id"] for q in store.find(status="open", held=False)]
+    assert open_ids() == [blocker]
+    store.answer(qid_int(blocker), {"answer": "yes"})
+    assert open_ids() == [by_q]
+    store.release(qid_int(by_text))
+    assert open_ids() == [by_q, by_text]
+
+
+# ---- feed, grouping, finalize, cleanup -------------------------------------------------------------------------
+def test_feed_cross_references_and_cursor(store):
+    [i, j] = store.submit([choose(owner="Nornir GPU Build RC2", dispatcher_item=204, batch="b1"), choose(batch="b2")])
+    store.answer(qid_int(i), {"answer": "yes", "note": "Yes, and create dab-RC1 too"})
+    feed = store.answers_since(0)
+    [a] = feed["answers"]
+    assert (a["id"], a["dispatcher_item"], a["owner"], a["note"]) == (i, 204, "Nornir GPU Build RC2", "Yes, and create dab-RC1 too")
+    store.answer(qid_int(j), {"answer": "no"})
+    assert [x["id"] for x in store.answers_since(feed["cursor"])["answers"]] == [j]
+    assert store.answers_since(0, batch="b2")["answers"][0]["id"] == j
+
+
+def test_generic_grouping_two_volumes_stos_and_volume_wide(store):
+    store.put_project("rc1", {"title": "RC1 stos", "goal": "Register 226 to 225"})
+    stos = {"volume": "RC1", "sections": [226, 225], "transform": {"kind": "stos", "name": "226-225.stos"}}
+    store.submit([overlap(store), choose(project="rc1", volume="RC1", subject=stos), choose(project="rc1", volume="RC1",
+                                                                                         subject={"volume": "RC1"})])
+    assert len(store.find(volume="RC1", section=225)) == 1 and len(store.find(volume="RC1", section=11)) == 0
+    vols = {v["name"]: v for v in store.overview()["volumes"]}
+    assert vols["RC1"]["sections"] == {"226": 1, "225": 1, "volume-wide": 1}
+    assert vols["RC2"]["sections"] == {"11": 1}
+
+
+def test_finalize_only_matching_closed(store):
+    other = overlap(store, subject={"volume": "RC2", "sections": [12], "transform": {"kind": "mosaic", "name": "Other.mosaic"}})
+    [a, b, c] = store.submit([overlap(store), overlap(store), other])
+    store.answer(qid_int(a), {"answer": "no overlap"})
+    store.answer(qid_int(c), {"answer": "no overlap"})
+    r = store.finalize({"volume": "RC2", "transform": {"kind": "mosaic", "name": "Grid.mosaic"}})
+    assert r == {"removed": 1}
+    assert sorted(q["id"] for q in store.find()) == [b, c]
+    archive = os.listdir(os.path.join(store.data_dir, "archive"))
+    assert len(archive) == 1
+
+
+def test_cleanup_after_7_days_never_open_ones(store, monkeypatch):
+    [a, b] = store.submit([overlap(store), choose()])
+    store.answer(qid_int(a), {"answer": "no overlap"})
+    blob_name = store.question(qid_int(a))["images"]["a"]["blob"]
+    later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=30)
+    monkeypatch.setattr(store_mod, "utcnow", lambda: later)
+    assert store.cleanup() == 1
+    assert [q["id"] for q in store.find()] == [b]
+    assert not os.path.exists(store.blob_path(blob_name))
+    with open(os.path.join(store.data_dir, "archive", f"answers-{later:%Y-%m}.jsonl")) as f:
+        line = json.loads(f.readline())
+    assert line["question"]["id"] == a and line["question"]["answers"][0]["answer"] == "no overlap"
+
+
+def test_blob_shared_by_two_questions_kept(store, monkeypatch):
+    [a, _b] = store.submit([overlap(store), overlap(store)])
+    store.answer(qid_int(a), {"answer": "unsure"})
+    name = store.question(qid_int(a))["images"]["a"]["blob"]
+    later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=30)
+    monkeypatch.setattr(store_mod, "utcnow", lambda: later)
+    store.cleanup()
+    assert os.path.exists(store.blob_path(name))
+
+
+def test_blob_dedup(store):
+    assert blob(store) == blob(store)
+    assert len(os.listdir(os.path.join(store.data_dir, "blobs"))) == 1
+
+
+# ---- HTTP, links, relay ----------------------------------------------------------------------------------------
+@pytest.fixture
+def server(dirs):
+    service = review_service.make_service(str(dirs / "data"), str(dirs / "schema"), str(dirs / "web"), True, None, None, None)
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), review_service.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}", service
+    httpd.shutdown()
+
+
+def call(url, body=None, method=None, ctype="application/json"):
+    data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method=method or ("POST" if data is not None else "GET"),
+                                 headers={"Content-Type": ctype})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def test_http_flow_and_link_check(server):
+    base, _ = server
+    assert call(base + "/api/volumes/RC2", {"title": "RC2", "description": "d"}, "PUT")[0] == 200
+    assert call(base + "/api/projects/p1", {"volume": "RC2", "title": "P", "goal": "G"}, "PUT")[0] == 200
+    code, body = call(base + "/api/blobs", PNG, ctype="image/png")
+    name = json.loads(body)["blob"]
+    assert call(base + "/blobs/" + name)[1] == PNG
+    linked = {**choose(project="p1"), "images": {"x": {"url": base + "/blobs/" + name}},
+              "payload": {"images": [{"image": "x"}], "options": [{"value": "a", "label": "A"}]}}
+    code, body = call(base + "/api/questions", linked)
+    assert code == 200, body
+    [qid] = json.loads(body)["ids"]
+    bad = {**linked, "images": {"x": {"url": base + "/blobs/" + "0" * 64 + ".png"}}}
+    code, body = call(base + "/api/questions", bad)
+    assert code == 400 and b"not reachable" in body
+    assert call(base + f"/api/questions/{qid}/answer", {"answer": "a", "note": "ok"})[0] == 200
+    feed = json.loads(call(base + "/api/answers?since=0")[1])
+    assert feed["answers"][0]["note"] == "ok"
+    assert call(base + "/api/questions?bogus=1")[0] == 400
+    for page in ("/", "/next", "/v/RC2/", "/p/p1/", f"/q/{qid}", "/static/app.js", "/static/types/choose_one.js"):
+        assert call(base + page)[0] == 200, page
+    assert call(base + "/api/overview")[0] == 200
+
+
+class _Index(http.server.SimpleHTTPRequestHandler):
+    """Serves a folder with nginx-style autoindex lines, as storage2 does."""
+
+    def list_directory(self, path):
+        rows = "".join(f'<a href="{n}{"/" if os.path.isdir(os.path.join(path, n)) else ""}">{n}</a>'
+                       f'      01-Dec-2026 10:{int(os.path.getmtime(os.path.join(path, n))) % 60:02d}       -\n'
+                       for n in sorted(os.listdir(path)))
+        data = f'<html><body><pre><a href="../">../</a>\n{rows}</pre></body></html>'.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+def test_relay_import_answers_and_errors(store, tmp_path):
+    inbox, outbox = tmp_path / "inbox", tmp_path / "out"
+    (inbox / "b1").mkdir(parents=True)
+    (inbox / "b1" / "a.png").write_bytes(PNG)
+    batch = {"projects": {"rc3": {"volume": "RC3", "title": "RC3-v2 hand fixes", "goal": "Fix 37 pairs"}},
+             "volumes": {"RC3": {"title": "RC3", "description": "Rabbit retina 3"}},
+             "questions": [{**choose(project="rc3", volume="RC3", dispatcher_item=203),
+                            "images": {"x": {"file": "a.png"}}, "payload": {"images": [{"image": "x"}]}}]}
+    (inbox / "b1" / "batch.json").write_text(json.dumps(batch))
+    (inbox / "b2").mkdir()
+    (inbox / "b2" / "batch.json").write_text(json.dumps([choose(project="missing")]))
+    (inbox / "b2" / "READY").write_text("")
+    (inbox / "b3").mkdir()  # no READY yet: ignored
+    (inbox / "b3" / "batch.json").write_text("[]")
+    handler = functools.partial(_Index, directory=str(inbox))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        r = relay_mod.Relay(store, f"http://127.0.0.1:{httpd.server_port}/", str(outbox), log=lambda m: None)
+        r.import_once()
+        assert store.find(batch="b1") == []  # no READY yet
+        (inbox / "b1" / "READY").write_text("")
+        r.import_once()
+        [q] = store.find(batch="b1")
+        assert q["dispatcher_item"] == 203 and "blob" in q["images"]["x"]
+        assert "unknown project" in (outbox / "b2.error.txt").read_text()
+        assert [e["batch"] for e in r.errors()] == ["b2"]
+        store.answer(qid_int(q["id"]), {"answer": "yes", "note": "go"})
+        r.import_once()
+        out = json.loads((outbox / "b1.json").read_text())
+        assert out["questions"][q["id"]]["latest"]["note"] == "go"
+        r.import_once()  # nothing new: no second import
+        assert len(store.find(batch="b1")) == 1
+    finally:
+        httpd.shutdown()

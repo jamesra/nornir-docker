@@ -1,0 +1,41 @@
+{
+  "type": "approve_images",
+  "title": "Approve a result",
+  "description": "Look at the result (flicker, side by side or one at a time; pinch or wheel to zoom, drag to pan; all views move together) and approve, reject or ask for more work. Tap Close-up, then a spot, to ask the agent for a closer view there; the question stays open and the close-up appears under it.",
+  "default_payload": {},
+  "payload": {
+    "type": "object",
+    "required": ["frames"],
+    "properties": {
+      "frames": {
+        "type": "array", "minItems": 1, "maxItems": 12,
+        "items": {
+          "type": "object", "required": ["label", "image"],
+          "properties": {"label": {"type": "string", "maxLength": 100}, "image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}}
+        }
+      },
+      "metrics": {"type": ["object", "array"]},
+      "choices": {
+        "type": "array", "maxItems": 12,
+        "items": {
+          "type": "object", "required": ["value", "label"],
+          "properties": {
+            "value": {"type": "string", "pattern": "^[A-Za-z0-9_.\\- ]{1,60}$"},
+            "label": {"type": "string", "maxLength": 300},
+            "detail": {"type": "string", "maxLength": 4000}
+          }
+        }
+      }
+    }
+  },
+  "answers_from_payload": "choices",
+  "answers": [
+    {"value": "approve", "label": "Approve"},
+    {"value": "reject", "label": "Reject"},
+    {"value": "needs work", "label": "Needs work", "requires_note": true},
+    {"value": "closeup", "label": "Close-up", "keeps_open": true,
+     "data": {"type": "object", "required": ["point", "frame"], "properties": {
+       "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+       "frame": {"type": "string"}, "radius": {"type": "number", "minimum": 0}}}}
+  ]
+}

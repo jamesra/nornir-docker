@@ -1,11 +1,14 @@
-# Review kit: hosts tile-pair question sets and stores James's answers (rescue-damaged-section skill).
+# Review service: agents post typed questions, James answers them on the site, agents read the answers
+# (nornir-docker/review-kit/README.md).
 #
 # Internal only (James, 2026-12-01: "I want it internal only"): published on the workstation's LAN address,
-# no Nginx Proxy Manager route, no public DNS name, no port forward.
+# no Nginx Proxy Manager route, no port forward. review.codepharm.net is a LAN DNS name for it.
 #
 #   pwsh D:\src\git\connectomes-deploy\stack.ps1 review-kit up|rebuild|logs|down
 #
-# Data (sets/ and answers/) lives in STACK_DATA_DIR (D:\Docker\Data\review-kit on the workstation).
+# Data (review.db, blobs/, archive/, v1 sets/ and answers/) lives in STACK_DATA_DIR (D:\Docker\Data\review-kit).
+# Relay for hosts that can't reach the container: the inbox is read over https from storage2
+# (REVIEW_KIT_RELAY_INBOX_URL); answer files go to the relay-out CIFS volume, which rogue1 serves over http.
 name: review-kit
 
 services:
@@ -15,7 +18,22 @@ services:
       dockerfile: nornir-docker/review-kit/Dockerfile
     image: nornir-review-kit:latest
     restart: unless-stopped
+    environment:
+      REVIEW_KIT_MQTT: ${REVIEW_KIT_MQTT:-}
+      REVIEW_KIT_RELAY_INBOX_URL: ${REVIEW_KIT_RELAY_INBOX_URL:-}
+      REVIEW_KIT_RELAY_OUT: /relay-out
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ${STACK_DATA_DIR:?STACK_DATA_DIR must be set (stack.ps1 exports it)}:/data
+      - relay-out:/relay-out
     ports:
       - "${REVIEW_KIT_BIND_HOST:-127.0.0.1}:${REVIEW_KIT_HOST_PORT:-8097}:8097"
+
+volumes:
+  relay-out:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: ${REVIEW_KIT_RELAY_OUT_SHARE:?REVIEW_KIT_RELAY_OUT_SHARE must be set (run.env)}
+      o: "username=${REVIEW_KIT_SMB_USER:?secrets.env},password=${REVIEW_KIT_SMB_PASSWORD:?secrets.env},domain=${REVIEW_KIT_SMB_DOMAIN:-},uid=1000,gid=1000,file_mode=0664,dir_mode=0775,vers=3.0"

@@ -1,0 +1,134 @@
+# Review service
+
+Agents post typed questions; James answers them on the site (phone first); agents read the answers.
+Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation LAN and VPN.
+`review.codepharm.net` is the LAN DNS name for it once it resolves.
+
+- Run: `pwsh D:\src\git\connectomes-deploy\stack.ps1 review-kit up|rebuild|logs|down`. The data is in
+  `D:\Docker\Data\review-kit`.
+- Code:
+  - `server/`: Python standard library only;
+  - `schema/`: the formats;
+  - `web/`: the site, plus one module per question type.
+- Tests: `venv\pyre314\Scripts\pytest.exe nornir-docker/review-kit/tests`.
+- Agent side: `.cursor/skills/rescue-damaged-section/scripts/review_kit/review_client.py` (submit, answers,
+  status, withdraw, finalize) and `build_questions.py` (tile-pair batches).
+
+## Organization
+
+- **Volume** (a free string such as `RC2` or `RC2-mirror`):
+  - `PUT /api/volumes/<name> {"title", "description"}`.
+- **Project**: the unit of work that questions serve.
+  - `PUT /api/projects/<name> {"volume"?, "title", "goal", "status"?: "active"|"done"}`.
+  - `goal` says what answering achieves. It is shown on every card.
+  - A question must name an existing project.
+- **Question**: a type, a `subject`, a one-line `prompt`, a `description` (what it asks and why) and a `payload`.
+  - Pages:
+    - `/`: volumes;
+    - `/v/<volume>/`: projects, and open questions by section;
+    - `/v/<volume>/<section>/`;
+    - `/p/<project>/`;
+    - `/q/<id>`;
+    - `/next?volume=&project=&type=&section=`: the open questions in order.
+- **Hidden after an answer:**
+  - Answered questions leave the lists and `/next`; `/q/<id>` still opens them.
+  - They are removed, and archived to `archive/answers-<yyyy-mm>.jsonl`, in either of these cases:
+    - `POST /api/finalize {"volume", "transform": {"kind", "name"}}`;
+    - 7 days after the last change.
+  - Open questions never expire.
+- **Held:**
+  - `blocked_by {"text", "question"?, "dispatcher_item"?}` hides a question until one of these happens:
+    - `POST /api/questions/<id>/release`;
+    - the blocking question is answered.
+
+## Question envelope (`schema/question.v1.json`)
+
+```json
+{"schema": "review.question/1", "type": "image_overlap", "project": "rc2-11",
+ "subject": {"volume": "RC2", "sections": [11], "transform": {"kind": "mosaic", "name": "Translated.mosaic"},
+             "items": ["tile 115", "tile 116"]},
+ "prompt": "How do tiles 115 and 116 overlap?", "description": "Why this is asked",
+ "batch": "rc2-11-2026-12-02", "by": "agent", "owner": "Nornir GPU Build RC2", "dispatcher_item": 204,
+ "parent": "q000012", "supersedes": "q000010", "blocked_by": {"text": "after the v8 install"},
+ "images": {"t115": {"url": "http://rogue1.codepharm.net/..."}, "t116": {"blob": "<sha256>.jpg"}},
+ "payload": {}}
+```
+
+- **`subject`:**
+  - `sections` holds 1 section for a mosaic, 2 for a stos, or none for a volume-wide question.
+  - `transform` is what the answers decide; `finalize` matches on it.
+- **Images:**
+  - A `url` stays live, so link only files James's devices can load, and never overwrite a linked file.
+  - A `blob` comes from `POST /api/blobs` (raw bytes plus Content-Type).
+  - Submit checks that every link answers.
+- **Payload:**
+  - Each payload is specific to its question.
+  - Only the fields the type's view needs are checked; any other field is kept and shown under "Question data".
+  - Payload fields named `image` must be keys of `images`.
+- **Answer** (`POST /api/questions/<id>/answer`): `{"answer", "data"?, "note"?}`.
+  - Every answer is kept and the latest one wins.
+  - The note is stored verbatim.
+
+## Question types (`schema/types/<type>.json` + `web/types/<type>.js`)
+
+| type | for | answers |
+|---|---|---|
+| `choose_one` | pick one option, or yes/no (the default options) | the option values, `other` (needs a note) |
+| `image_overlap` | place image B on A; `allow: ["translate", "rotate"]`; `versions` to judge | `placed` {transform}, `version` {label}, `all wrong`, `no overlap`, `unsure` |
+| `approve_images` | flicker, side by side or single, with shared pan and zoom; `metrics`; `choices` | `approve`, `reject`, `needs work` (note), choices, `closeup` {point, frame, radius} (keeps the question open) |
+| `task` | hand work with instructions, links and an item checklist | `progress` {items} (keeps it open), `done` {items} |
+
+- **Transforms** (`image_overlap`):
+  - B's image sits in A's image frame, in full-res px `[dy, dx]`.
+  - B is rotated by `rotate` degrees, counter-clockwise on screen, about its centre.
+  - B's unrotated origin is at `translate`.
+  - A frame is `{"image": key, "ds": full-res px per image px}`.
+
+**Adding a type** needs no server change:
+1. Add `schema/types/<type>.json`, containing:
+   - `type`, `title`, and `description` (shown as "How to answer");
+   - `payload`, a schema using minischema's keywords;
+   - optionally `default_payload`;
+   - `answers`, a list of `{value, label, requires_note?, keeps_open?, data?}`;
+   - optionally `answers_from_payload`, a payload list whose `value`s are also answers.
+2. Optionally add `web/types/<type>.js`, exporting:
+   - `view(q, ctx)`, which returns the interactive element;
+   - optionally `card(q, ctx)`, a summary line for lists.
+
+   Without the module, a generic card shows the images and one button per answer that needs no data.
+
+   `ctx` provides:
+   - `el(tag, attrs, ...kids)`, `loadImage(url)`, `richText(text)`, `imageUrl(key)`;
+   - `type` (the type definition) and `latest` (the latest answer);
+   - `answer(value, data?)`, which posts the answer together with the note box text;
+   - `note()`.
+3. Add a line to the skill that sends the questions.
+
+## Reading answers
+
+- **`GET /api/answers?since=<cursor>`:**
+  - Filters: `batch`, `volume`, `project`, `owner`, `dispatcher_item`.
+  - Each answer comes with its question's `id`, `owner`, `dispatcher_item`, `batch`, `subject` and `prompt`.
+  - The reply includes the next `cursor`.
+- **`GET /api/questions?...`:**
+  - Filters: `volume`, `project`, `section`, `type`, `status`, `batch`, `owner`, `dispatcher_item`, `transform_kind`, `transform_name`, `held=0|1`.
+  - Use `GET /api/questions/<id>` for one question with its full answer history.
+- **MQTT:**
+  - Topic: `nornir/review/<volume>/<type>/<id>`, on the nornir-dashboard mosquitto.
+  - Payload: id, batch, project, owner, dispatcher_item, subject, status and answer.
+- **Claude sessions:** `agent/host-scripts/Watch-ReviewAnswers.ps1` runs on the workstation.
+  - After a pause in James's answers, it sends one message to the Dispatcher and one to each owner session.
+  - The messages quote the notes verbatim.
+
+## Relay (build2 and other hosts that can't reach the container)
+
+1. Write `claude-transfer/review/inbox/<batch>/` on storage2:
+   - `batch.json`: the same format `review_client.py submit` posts to `/api/batch`, i.e. `{"volumes"?, "projects"?, "questions"}`. Images may be `{"file": "<name in the folder>"}`.
+   - Write `READY` last.
+2. The container reads the inbox over https every minute:
+   - It imports each batch once.
+   - It imports again only when READY is rewritten in a later minute (the listing has minute resolution).
+3. Read the results over http:
+   - answers: http://rogue1.codepharm.net/_nornir_work/review-relay/<batch>.json;
+   - import errors: `<batch>.error.txt` in the same folder.
+4. To withdraw questions, write `withdraw.json` (`["q000123", ...]`) in the batch folder.

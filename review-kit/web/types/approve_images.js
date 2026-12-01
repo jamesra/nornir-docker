@@ -1,0 +1,165 @@
+// approve_images: flicker / side by side / one at a time, all frames sharing one pan and zoom (drag, wheel, pinch).
+// A metrics table from payload.metrics. Close-up: press it, then tap a spot; the answer carries the full-res point
+// in that frame and the visible radius, and the question stays open until the agent's follow-up is answered.
+
+export async function view(q, ctx) {
+  const { el } = ctx;
+  const p = q.payload;
+  const frames = await Promise.all(p.frames.map(async f => ({ ...f, ds: f.ds || 1, img: await ctx.loadImage(ctx.imageUrl(f.image)) })));
+  const W0 = Math.max(...frames.map(f => f.img.naturalWidth * f.ds)), H0 = Math.max(...frames.map(f => f.img.naturalHeight * f.ds));
+  const v = { cx: W0 / 2, cy: H0 / 2, s: 0 };   // full-res centre and screen px per full-res px (0: fit on first draw)
+  let mode = frames.length > 1 ? "flicker" : "single", cur = 0, timer = null, period = 700, closeup = false, mark = null;
+  const holder = el("div");
+  let canvases = [];
+
+  function fit(cv) { if (!v.s) v.s = Math.min(cv.width / W0, cv.height / H0); }
+
+  function draw() {
+    canvases.forEach(({ cv, idx }) => {
+      const r = cv.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
+      fit({ width: r.width, height: r.height });
+      const g = cv.getContext("2d");
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.fillStyle = "#000"; g.fillRect(0, 0, cv.width, cv.height);
+      const f = frames[idx === null ? cur : idx];
+      const k = v.s * dpr;
+      g.imageSmoothingEnabled = v.s * f.ds < 2;
+      g.setTransform(k * f.ds, 0, 0, k * f.ds, cv.width / 2 - v.cx * k, cv.height / 2 - v.cy * k);
+      g.drawImage(f.img, 0, 0);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      if (mark && mark.frame === f.label) {
+        g.strokeStyle = "#ff3b30"; g.lineWidth = 3 * dpr;
+        g.beginPath();
+        g.arc(cv.width / 2 + (mark.point[1] - v.cx) * k, cv.height / 2 + (mark.point[0] - v.cy) * k, Math.max(8 * dpr, mark.radius * k), 0, 7);
+        g.stroke();
+      }
+      g.font = `bold ${16 * dpr}px system-ui, sans-serif`;
+      const label = f.label;
+      g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(6 * dpr, 6 * dpr, g.measureText(label).width + 12 * dpr, 26 * dpr);
+      g.fillStyle = "#ffeb3b"; g.fillText(label, 12 * dpr, 25 * dpr);
+    });
+  }
+
+  function attach(cv, idx) {
+    const pts = new Map();
+    let moved = false, pinch = null;
+    const toWorld = (x, y) => {
+      const r = cv.getBoundingClientRect();
+      return [v.cy + (y - r.top - r.height / 2) / v.s, v.cx + (x - r.left - r.width / 2) / v.s];
+    };
+    cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false; pinch = null; });
+    cv.addEventListener("pointermove", e => {
+      if (!pts.has(e.pointerId)) return;
+      const [px, py] = pts.get(e.pointerId);
+      if (pts.size === 1) {
+        if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 3) moved = true;
+        if (moved) { v.cx -= (e.clientX - px) / v.s; v.cy -= (e.clientY - py) / v.s; pts.set(e.pointerId, [e.clientX, e.clientY]); draw(); }
+      } else if (pts.size === 2) {
+        pts.set(e.pointerId, [e.clientX, e.clientY]);
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch) zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, cv);
+        pinch = d; moved = true;
+      }
+    });
+    const up = e => {
+      if (!pts.has(e.pointerId)) return;
+      pts.delete(e.pointerId);
+      if (!moved && closeup && pts.size === 0) {
+        const point = toWorld(e.clientX, e.clientY);
+        const r = cv.getBoundingClientRect();
+        const f = frames[idx === null ? cur : idx];
+        mark = { point: point.map(Math.round), frame: f.label, radius: Math.round(Math.min(r.width, r.height) / 4 / v.s) };
+        setCloseup(false);
+        draw();
+        ctx.answer("closeup", mark);
+      }
+      if (pts.size < 2) pinch = null;
+    };
+    cv.addEventListener("pointerup", up);
+    cv.addEventListener("pointercancel", up);
+    cv.addEventListener("wheel", e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY / 400), e.clientX, e.clientY, cv); }, { passive: false });
+  }
+
+  function zoomAt(factor, x, y, cv) {
+    const r = cv.getBoundingClientRect();
+    const wx = v.cx + (x - r.left - r.width / 2) / v.s, wy = v.cy + (y - r.top - r.height / 2) / v.s;
+    v.s *= factor;
+    v.cx = wx - (x - r.left - r.width / 2) / v.s; v.cy = wy - (y - r.top - r.height / 2) / v.s;
+    draw();
+  }
+
+  function build() {
+    clearInterval(timer); timer = null;
+    let body;
+    if (mode === "side") {
+      canvases = frames.map((f, i) => ({ cv: el("canvas", { class: "view pan" + (closeup ? " closeup" : "") }), idx: i }));
+      body = el("div", { class: "pairs" }, canvases.map(c => el("figure", {}, c.cv)));
+    } else {
+      canvases = [{ cv: el("canvas", { class: "view pan" + (closeup ? " closeup" : "") }), idx: null }];
+      body = canvases[0].cv;
+    }
+    canvases.forEach(c => attach(c.cv, c.idx));
+    holder.replaceChildren(body);
+    requestAnimationFrame(draw);
+    if (mode === "flicker") timer = setInterval(() => { cur = (cur + 1) % frames.length; draw(); }, period);
+    modeButtons.forEach(b => b.classList.toggle("toggled", b.dataset.mode === mode));
+    frameButtons.style.display = mode === "single" && frames.length > 1 ? "" : "none";
+    flickerBar.style.display = mode === "flicker" ? "" : "none";
+  }
+
+  const modeButtons = [["flicker", "Flicker"], ["side", "Side by side"], ["single", "One at a time"]]
+    .filter(([m]) => frames.length > 1 || m === "single")
+    .map(([m, label]) => el("button", { type: "button", "data-mode": m, text: label, onclick: () => { mode = m; build(); } }));
+  const frameButtons = el("span", { class: "bar" }, frames.map((f, i) => el("button", { type: "button", text: f.label, onclick: () => { cur = i; draw(); } })));
+  const speed = el("input", { type: "range", min: "150", max: "2000", step: "50", value: String(period) });
+  speed.addEventListener("input", () => { period = +speed.value; build(); });
+  const flickerBar = el("label", {}, "Frame time", speed);
+  const closeBtn = el("button", { type: "button", text: "Close-up: tap a spot" });
+  function setCloseup(on) {
+    closeup = on;
+    closeBtn.classList.toggle("toggled", on);
+    canvases.forEach(c => c.cv.classList.toggle("closeup", on));
+  }
+  closeBtn.addEventListener("click", () => setCloseup(!closeup));
+
+  const choices = [...(p.choices || []), { value: "approve", label: "Approve" }, { value: "reject", label: "Reject" },
+    { value: "needs work", label: "Needs work…" }];
+  const chosen = ctx.latest && ctx.latest.answer;
+  const answerBar = el("div", { class: "options" }, choices.map(c => el("button", {
+    type: "button", "data-choice": c.value, class: (c.value === "approve" ? "primary " : "") + (chosen === c.value ? "chosen" : ""),
+    onclick: () => ctx.answer(c.value),
+  }, el("b", { text: c.label }), c.detail ? el("small", { text: c.detail }) : null)));
+
+  const out = el("div", {}, el("div", { class: "bar" }, modeButtons, frameButtons, flickerBar), holder,
+    el("div", { class: "bar" },
+      el("button", { type: "button", text: "Zoom +", onclick: () => zoomAt(1.5, ...centre()) }),
+      el("button", { type: "button", text: "Zoom −", onclick: () => zoomAt(1 / 1.5, ...centre()) }),
+      el("button", { type: "button", text: "Fit", onclick: () => { v.s = 0; v.cx = W0 / 2; v.cy = H0 / 2; draw(); } }),
+      closeBtn),
+    metrics(p.metrics, el), answerBar);
+  function centre() { const r = canvases[0].cv.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, canvases[0].cv]; }
+  build();
+  window.addEventListener("resize", draw);
+  return out;
+}
+
+function metrics(m, el) {
+  if (!m) return null;
+  let table;
+  if (Array.isArray(m)) {
+    const cols = [...new Set(m.flatMap(r => Object.keys(r)))];
+    table = el("table", {}, el("tr", {}, cols.map(c => el("th", { text: c }))),
+      m.map(r => el("tr", {}, cols.map(c => el("td", { text: r[c] == null ? "" : String(r[c]) })))));
+  } else {
+    table = el("table", {}, Object.entries(m).map(([k, val]) => el("tr", {}, el("th", { text: k }),
+      el("td", { text: typeof val === "object" ? JSON.stringify(val) : String(val) }))));
+  }
+  return el("div", {}, el("h3", { text: "Metrics" }), table);
+}
+
+export function card(q, ctx) {
+  return ctx.el("div", { class: "muted", text: `${q.payload.frames.length} image(s): ${q.payload.frames.map(f => f.label).join(", ")}` });
+}

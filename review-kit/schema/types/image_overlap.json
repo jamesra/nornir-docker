@@ -1,0 +1,40 @@
+{
+  "type": "image_overlap",
+  "title": "How do these two images overlap?",
+  "description": "Drag B (orange) onto A (blue) until the tissue lines up, then Save placement. Use the arrows for small steps, Hold to hide B, and the opacity slider. If the question shows versions, pick the version that is right, or All versions wrong. No overlap: the images share no tissue.",
+  "default_payload": {"allow": ["translate"]},
+  "payload": {
+    "type": "object",
+    "required": ["a", "b"],
+    "properties": {
+      "a": {"$ref": "#/definitions/frame"},
+      "b": {"$ref": "#/definitions/frame"},
+      "start": {"$ref": "#/definitions/transform"},
+      "versions": {
+        "type": "array", "maxItems": 12,
+        "items": {"type": "object", "required": ["label", "transform"],
+                  "properties": {"label": {"type": "string", "maxLength": 100}, "transform": {"$ref": "#/definitions/transform"}}}
+      },
+      "allow": {"type": "array", "items": {"enum": ["translate", "rotate"]}}
+    },
+    "definitions": {
+      "frame": {"type": "object", "required": ["image", "ds"],
+                "properties": {"image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}, "label": {"type": "string"}}},
+      "transform": {"type": "object", "required": ["translate"],
+                    "properties": {"translate": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+                                   "rotate": {"type": "number"}}}
+    }
+  },
+  "transform_convention": "B's image placed in A's image frame, full-res px [dy, dx]: B is rotated by rotate degrees (counter-clockwise on screen) about B's centre, then its unrotated origin sits at translate.",
+  "answers": [
+    {"value": "placed", "label": "Save placement",
+     "data": {"type": "object", "required": ["transform"], "properties": {"transform": {
+       "type": "object", "required": ["translate"],
+       "properties": {"translate": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "rotate": {"type": "number"}}}}}},
+    {"value": "version", "label": "This version is right",
+     "data": {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}}}},
+    {"value": "all wrong", "label": "All versions wrong"},
+    {"value": "no overlap", "label": "No overlap"},
+    {"value": "unsure", "label": "Unsure"}
+  ]
+}

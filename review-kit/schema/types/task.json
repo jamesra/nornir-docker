@@ -1,0 +1,23 @@
+{
+  "type": "task",
+  "title": "Hand work",
+  "description": "Work to do yourself (for example hand fixes in Pyre). Follow the instructions and links, mark each item done, skipped or saved, and press Save progress as you go. All done closes the task.",
+  "default_payload": {},
+  "payload": {
+    "type": "object",
+    "required": ["instructions"],
+    "properties": {
+      "instructions": {"type": "string", "minLength": 1, "maxLength": 50000},
+      "links": {"type": "array", "items": {"type": "object", "required": ["label", "url"],
+                "properties": {"label": {"type": "string"}, "url": {"type": "string", "pattern": "^(https?://|[A-Za-z]:\\\\|\\\\\\\\|/)"}}}},
+      "items": {"type": "array", "maxItems": 500, "items": {"type": "object", "required": ["id", "label"],
+                "properties": {"id": {"type": "string", "maxLength": 100}, "label": {"type": "string", "maxLength": 500}}}}
+    }
+  },
+  "answers": [
+    {"value": "progress", "label": "Save progress", "keeps_open": true,
+     "data": {"type": "object", "properties": {"items": {"type": "object", "additionalProperties": {"enum": ["done", "skip", "saved", ""]}}}}},
+    {"value": "done", "label": "All done",
+     "data": {"type": "object", "properties": {"items": {"type": "object", "additionalProperties": {"enum": ["done", "skip", "saved", ""]}}}}}
+  ]
+}

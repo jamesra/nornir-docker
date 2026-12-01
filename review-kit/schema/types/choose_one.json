@@ -1,0 +1,32 @@
+{
+  "type": "choose_one",
+  "title": "Choose one",
+  "description": "Pick one option. Put any condition in the note (\"b, if there is a copy on Y:\"). Use Other to answer in your own words. With no options given, the choices are Yes and No.",
+  "default_payload": {"options": [{"value": "yes", "label": "Yes"}, {"value": "no", "label": "No"}]},
+  "payload": {
+    "type": "object",
+    "required": ["options"],
+    "properties": {
+      "options": {
+        "type": "array", "minItems": 1, "maxItems": 12,
+        "items": {
+          "type": "object", "required": ["value", "label"],
+          "properties": {
+            "value": {"type": "string", "pattern": "^[A-Za-z0-9_.\\- ]{1,60}$"},
+            "label": {"type": "string", "minLength": 1, "maxLength": 300},
+            "detail": {"type": "string", "maxLength": 4000},
+            "image": {"type": "string"}
+          }
+        }
+      },
+      "images": {
+        "type": "array",
+        "items": {"type": "object", "required": ["image"], "properties": {"image": {"type": "string"}, "label": {"type": "string"}}}
+      }
+    }
+  },
+  "answers_from_payload": "options",
+  "answers": [
+    {"value": "other", "label": "Other", "requires_note": true}
+  ]
+}

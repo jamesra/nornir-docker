@@ -1,0 +1,351 @@
+// Nornir review site: lists by volume / project / section, one question per page, and the "next" queue.
+// Question types plug in as modules in /static/types/<type>.js exporting view(q, ctx) and optionally card(q, ctx);
+// a type without a module is drawn by genericView below. The ctx API is documented in review-kit/README.md.
+
+export function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) e.append(kid);
+  return e;
+}
+
+export function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error("could not load " + src));
+    im.src = src;
+  });
+}
+
+// Text with bare URLs turned into links; keeps line breaks (CSS .text).
+export function richText(text, cls) {
+  const p = el("div", { class: cls || "text" });
+  const parts = String(text || "").split(/(https?:\/\/[^\s<>"]+)/g);
+  parts.forEach((part, i) => p.append(i % 2 ? el("a", { href: part, target: "_blank", rel: "noopener", text: part }) : part));
+  return p;
+}
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? { cache: "no-store" } :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const text = await r.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error((data && data.error) || `${r.status} ${text.slice(0, 120)}`);
+  return data;
+}
+
+let TYPES = {};
+let OVERVIEW = null;
+const modules = {};
+const main = document.getElementById("main");
+
+async function typeModule(name) {
+  if (!(name in modules)) {
+    modules[name] = TYPES[name] && TYPES[name].has_view ? import(`/static/types/${name}.js`).catch(() => null) : Promise.resolve(null);
+  }
+  return modules[name];
+}
+
+function crumbs(...links) {
+  const c = document.getElementById("crumbs");
+  c.replaceChildren(...links.flatMap((l, i) => [i ? " › " : "", l.href ? el("a", { href: l.href, text: l.text }) : l.text]));
+}
+
+function counts(c) {
+  const parts = [];
+  if (c.open) parts.push(`${c.open} open`);
+  if (c.held) parts.push(`${c.held} held`);
+  if (c.answered) parts.push(`${c.answered} answered`);
+  return parts.join(" · ") || "no questions";
+}
+
+function projectOf(name) { return (OVERVIEW.projects || []).find(p => p.name === name); }
+function volumeOf(name) { return (OVERVIEW.volumes || []).find(v => v.name === name); }
+
+function goalBox(project) {
+  if (!project) return null;
+  return el("div", { class: "goal" }, el("b", { text: project.title }), richText(project.goal));
+}
+
+function subjectLine(q) {
+  const s = q.subject || {};
+  const bits = [q.id, (TYPES[q.type] || {}).title || q.type];
+  if (q.dispatcher_item != null) bits.push(`#${q.dispatcher_item}`);
+  bits.push(s.volume + (s.sections && s.sections.length ? " " + s.sections.join("–") : ""));
+  if (s.transform) bits.push(`${s.transform.kind} ${s.transform.name}`);
+  if (s.items && s.items.length) bits.push(s.items.join(", "));
+  if (q.owner) bits.push("for " + q.owner);
+  return bits.join(" · ");
+}
+
+function describeAnswer(a) {
+  if (!a) return "";
+  let text = a.answer;
+  if (a.data && a.data.label) text += " " + a.data.label;
+  if (a.data && a.data.transform) {
+    const t = a.data.transform;
+    text += ` (dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${(+t.rotate).toFixed(2)}°` : ""})`;
+  }
+  if (a.data && a.data.point) text += ` at y ${Math.round(a.data.point[0])}, x ${Math.round(a.data.point[1])} in ${a.data.frame}`;
+  return `${text} · ${a.at}${a.note ? " · note: " + a.note : ""}`;
+}
+
+// ---- summary cards in lists ------------------------------------------------------------------------------------
+async function summary(q) {
+  const mod = await typeModule(q.type);
+  const c = el("a", { class: "card" + (q.held ? " held" : "") + (q.status === "answered" ? " answered" : ""), href: `/q/${q.id}` },
+    el("div", { class: "meta", text: subjectLine(q) }),
+    el("h2", { text: q.prompt }));
+  if (mod && mod.card) c.append(mod.card(q, ctxFor(q, null)));
+  else c.append(el("div", { class: "muted", text: (q.description || "").split("\n")[0].slice(0, 240) }));
+  if (q.held) c.append(el("div", { class: "meta", text: "held: " + q.blocked_by.text }));
+  if (q.status !== "open") c.append(el("div", { class: "meta ok", text: `${q.status}: ${describeAnswer(q.latest)}` }));
+  return c;
+}
+
+async function questionList(params, title) {
+  const qs = new URLSearchParams(params);
+  const box = el("section", { class: "list" });
+  const open = (await api(`/api/questions?status=open&held=0&${qs}`)).questions;
+  const held = (await api(`/api/questions?status=open&held=1&${qs}`)).questions;
+  const answered = (await api(`/api/questions?status=answered&${qs}`)).questions;
+  box.append(el("h2", { text: `${title}: ${open.length} open` }));
+  for (const q of open) box.append(await summary(q));
+  if (!open.length) box.append(el("p", { class: "muted", text: "Nothing open here." }));
+  for (const [label, list] of [["held", held], ["answered", answered]]) {
+    if (!list.length) continue;
+    const d = el("details", {}, el("summary", { text: `${list.length} ${label} (show)` }));
+    for (const q of list) d.append(await summary(q));
+    box.append(d);
+  }
+  return box;
+}
+
+// ---- one question ----------------------------------------------------------------------------------------------
+function ctxFor(q, shell) {
+  const imageUrl = key => {
+    const ref = (q.images || {})[key];
+    if (!ref) return null;
+    return ref.url || `/blobs/${ref.blob}`;
+  };
+  return {
+    el, loadImage, richText, imageUrl,
+    type: TYPES[q.type] || {},
+    latest: q.latest,
+    // Post an answer with the note box text; resolves to the server reply. data is the type's answer data.
+    answer: (value, data) => shell ? shell.answer(value, data) : Promise.reject(new Error("read-only")),
+    note: () => shell ? shell.noteBox.value.trim() : "",
+  };
+}
+
+function allowedAnswers(q) {
+  const t = TYPES[q.type] || {};
+  const out = [];
+  const field = t.answers_from_payload;
+  for (const o of (field && q.payload[field]) || []) out.push({ value: o.value, label: o.label, detail: o.detail });
+  for (const a of t.answers || []) if (!out.some(o => o.value === a.value)) out.push(a);
+  return out;
+}
+
+export function answerButtons(q, ctx, list) {
+  return (list || allowedAnswers(q)).map(a => el("button", {
+    type: "button", "data-choice": a.value, class: ctx.latest && ctx.latest.answer === a.value ? "chosen" : null,
+    text: a.label + (a.requires_note ? "…" : ""), onclick: () => ctx.answer(a.value),
+  }));
+}
+
+function genericView(q, ctx) {
+  const box = el("div");
+  const images = Object.keys(q.images || {});
+  if (images.length) {
+    box.append(el("div", { class: "thumbs" }, images.map(k => el("figure", {},
+      el("a", { href: ctx.imageUrl(k), target: "_blank", rel: "noopener" }, el("img", { src: ctx.imageUrl(k), alt: k, loading: "lazy" })),
+      el("figcaption", { text: k })))));
+  }
+  const simple = allowedAnswers(q).filter(a => !(a.data && (a.data.required || []).length));
+  box.append(el("div", { class: "options" }, answerButtons(q, ctx, simple)));
+  return box;
+}
+
+async function questionPage(q, opts) {
+  const project = projectOf(q.project);
+  const t = TYPES[q.type] || { title: q.type };
+  const card = el("article", { class: "card" + (q.status === "answered" ? " answered" : "") });
+  const status = el("p", { class: "status" });
+  const noteBox = el("textarea", { placeholder: "Note (kept word for word; a condition, a new instruction, anything)" });
+  if (q.latest && q.latest.note) noteBox.value = q.latest.note;
+  const shell = {
+    noteBox,
+    async answer(value, data) {
+      const def = allowedAnswers(q).find(a => a.value === value) || {};
+      const body = { answer: value };
+      if (data) body.data = data;
+      if (noteBox.value.trim()) body.note = noteBox.value.trim();
+      if (def.requires_note && !body.note) {
+        status.className = "status err";
+        status.textContent = `"${def.label || value}" needs a note: write it above, then press again.`;
+        noteBox.focus();
+        return null;
+      }
+      status.className = "status"; status.textContent = "saving…";
+      try {
+        const r = await api(`/api/questions/${q.id}/answer`, body);
+        status.className = "status ok";
+        status.textContent = `saved: ${describeAnswer({ ...body, at: new Date().toLocaleTimeString() })}`;
+        card.classList.toggle("answered", r.status === "answered");
+        card.querySelectorAll("button[data-choice]").forEach(b => b.classList.toggle("chosen", b.dataset.choice === value));
+        if (opts.onAnswered) opts.onAnswered(r);
+        return r;
+      } catch (e) {
+        status.className = "status err"; status.textContent = "NOT saved: " + e.message;
+        throw e;
+      }
+    },
+  };
+  const ctx = ctxFor(q, shell);
+  const mod = await typeModule(q.type);
+  let view;
+  try { view = mod && mod.view ? await mod.view(q, ctx) : genericView(q, ctx); }
+  catch (e) { view = el("div", {}, el("p", { class: "err", text: "This question's view failed: " + e.message }), genericView(q, ctx)); }
+
+  card.append(
+    el("div", { class: "meta", text: subjectLine(q) }),
+    el("h1", { text: q.prompt }),
+    richText(q.description),
+    el("details", {}, el("summary", { text: `How to answer: ${t.title}` }), richText(t.description || "")),
+    view, noteBox, status);
+  if (q.held) card.append(el("p", { class: "err", text: "Held: " + q.blocked_by.text }));
+  if (q.status === "withdrawn" || q.status === "superseded") card.append(el("p", { class: "err", text: `The agent ${q.status} this question.` }));
+  if (q.latest) { status.className = "status ok"; status.textContent = `${q.status}: ${describeAnswer(q.latest)}`; }
+  if (q.parent) card.append(el("p", { class: "meta" }, "Follow-up to ", el("a", { href: `/q/${q.parent}`, text: q.parent })));
+  if (q.children && q.children.length) {
+    card.append(el("p", { class: "meta" }, "Follow-ups: ", ...q.children.flatMap((c, i) => [i ? ", " : "", el("a", { href: `/q/${c}`, text: c })])));
+  }
+  if (q.answers && q.answers.length > 1) {
+    card.append(el("details", {}, el("summary", { text: `${q.answers.length} answers (history)` }),
+      el("ul", {}, q.answers.map(a => el("li", { text: describeAnswer(a) })))));
+  }
+  card.append(el("details", {}, el("summary", { text: "Question data" }), el("pre", { text: JSON.stringify(q.payload, null, 1) })));
+  return [goalBox(project), card];
+}
+
+// ---- pages -----------------------------------------------------------------------------------------------------
+async function homePage() {
+  crumbs();
+  const out = [el("h1", { text: "Questions for review" })];
+  const n = OVERVIEW.volumes.reduce((s, v) => s + (v.counts.open || 0), 0);
+  out.push(el("div", { class: "bar" }, el("a", { href: "/next" }, el("button", { class: "primary", type: "button", text: `Answer next (${n} open)` }))));
+  for (const v of OVERVIEW.volumes) {
+    out.push(el("a", { class: "card", href: `/v/${encodeURIComponent(v.name)}/`, style: "display:block;color:inherit;text-decoration:none" },
+      el("h2", { text: v.title === v.name ? v.name : `${v.name}: ${v.title}` }),
+      v.description ? richText(v.description) : null,
+      el("div", { class: "counts", text: counts(v.counts) })));
+  }
+  for (const e of OVERVIEW.relay_errors || []) out.push(el("p", { class: "err", text: `Relay batch ${e.batch} was refused: ${e.error}` }));
+  if (OVERVIEW.legacy_sets.length) {
+    out.push(el("details", {}, el("summary", { text: `${OVERVIEW.legacy_sets.length} older question sets` }),
+      el("ul", {}, OVERVIEW.legacy_sets.map(s => el("li", {}, el("a", { href: `/${s.path}/`, text: s.title }),
+        el("span", { class: "meta", text: ` ${s.path} · ${s.answered} of ${s.questions} answered` }))))));
+  }
+  return out;
+}
+
+async function volumePage(name, section) {
+  const v = volumeOf(name) || { name, title: name, description: "", counts: {}, sections: {} };
+  const base = `/v/${encodeURIComponent(name)}/`;
+  if (section) {
+    crumbs({ text: name, href: base }, { text: section === "volume-wide" ? "volume-wide" : `section ${section}` });
+    let list;
+    if (section === "volume-wide") {
+      const all = (await api(`/api/questions?status=open&held=0&volume=${encodeURIComponent(name)}`)).questions;
+      list = el("section", { class: "list" }, el("h2", { text: "Volume-wide questions" }));
+      for (const q of all.filter(q => !(q.subject.sections || []).length)) list.append(await summary(q));
+    } else {
+      list = await questionList({ volume: name, section }, `${name} section ${section}`);
+    }
+    return [el("a", { href: `/next?volume=${encodeURIComponent(name)}${section !== "volume-wide" ? "&section=" + section : ""}` },
+      el("button", { class: "primary", type: "button", text: "Answer these in order" })), list];
+  }
+  crumbs({ text: name });
+  const projects = OVERVIEW.projects.filter(p => p.volume === name || (!p.volume && p.counts && Object.keys(p.counts).length));
+  const sections = Object.entries(v.sections || {}).sort((a, b) => (+a[0] || 1e9) - (+b[0] || 1e9));
+  return [
+    el("h1", { text: v.title === name ? name : `${name}: ${v.title}` }),
+    v.description ? richText(v.description) : el("p", { class: "muted", text: "No description yet (PUT /api/volumes/" + name + ")." }),
+    el("div", { class: "counts", text: counts(v.counts) }),
+    el("a", { href: `/next?volume=${encodeURIComponent(name)}` }, el("button", { class: "primary", type: "button", text: "Answer next in " + name })),
+    el("h2", { text: "Projects" }),
+    el("div", { class: "list" }, projects.map(p => el("a", { class: "card", href: `/p/${encodeURIComponent(p.name)}/` },
+      el("h3", { text: p.title + (p.status === "done" ? " (done)" : "") }), richText(p.goal), el("div", { class: "counts", text: counts(p.counts || {}) })))),
+    el("h2", { text: "Open questions by section" }),
+    el("div", { class: "chips" }, sections.length ? sections.map(([s, n]) =>
+      el("a", { class: "chip", href: `${base}${s}/`, text: `${s === "volume-wide" ? "volume-wide" : s} (${n})` })) : el("span", { class: "muted", text: "none" })),
+  ];
+}
+
+async function projectPage(name) {
+  const p = projectOf(name);
+  if (!p) return [el("p", { class: "err", text: "No project " + name })];
+  crumbs(...(p.volume ? [{ text: p.volume, href: `/v/${encodeURIComponent(p.volume)}/` }] : []), { text: p.title });
+  return [goalBox(p), el("div", { class: "counts", text: counts(p.counts || {}) }),
+    el("a", { href: `/next?project=${encodeURIComponent(name)}` }, el("button", { class: "primary", type: "button", text: "Answer these in order" })),
+    await questionList({ project: name }, p.title)];
+}
+
+async function singlePage(id) {
+  const q = await api(`/api/questions/${id}`);
+  crumbs({ text: q.subject.volume, href: `/v/${encodeURIComponent(q.subject.volume)}/` },
+    { text: (projectOf(q.project) || { title: q.project }).title, href: `/p/${encodeURIComponent(q.project)}/` }, { text: id });
+  return questionPage(q, {});
+}
+
+// /next?volume=&project=&type=&section=&at=<id>: the open questions in order, one at a time.
+async function nextPage() {
+  const params = new URLSearchParams(location.search);
+  const at = params.get("at");
+  params.delete("at");
+  const filters = params.toString();
+  const list = (await api(`/api/questions?status=open&held=0${filters ? "&" + filters : ""}`)).questions;
+  crumbs({ text: "Next" + (filters ? ` (${[...params.values()].join(", ")})` : "") });
+  if (!list.length) return [el("h1", { text: "Nothing open" }), el("p", {}, el("a", { href: "/", text: "Back to the overview" }))];
+  let i = at ? list.findIndex(q => q.id >= at) : 0;
+  if (i < 0) i = 0;
+  const go = j => { const p = new URLSearchParams(params); p.set("at", list[j].id); location.search = p.toString(); };
+  const q = await api(`/api/questions/${list[i].id}`);
+  const pager = el("div", { class: "pager" },
+    el("button", { type: "button", text: "← Prev", disabled: i === 0, onclick: () => go(i - 1) }),
+    el("span", { class: "pos", text: `${i + 1} of ${list.length} open` }),
+    el("button", { type: "button", text: "Skip →", disabled: i === list.length - 1, onclick: () => go(i + 1) }));
+  const parts = await questionPage(q, {
+    onAnswered: r => {
+      if (r.status === "open") return;
+      if (i + 1 < list.length) setTimeout(() => go(i + 1), 700);
+      else setTimeout(() => location.reload(), 700);
+    },
+  });
+  return [pager, ...parts];
+}
+
+async function route() {
+  [OVERVIEW, TYPES] = await Promise.all([api("/api/overview"), api("/api/types").then(t => t.types)]);
+  const path = decodeURIComponent(location.pathname);
+  let m;
+  let parts;
+  if (path === "/") parts = await homePage();
+  else if (path === "/next") parts = await nextPage();
+  else if ((m = path.match(/^\/v\/([^/]+)\/?(?:([^/]+)\/?)?$/))) parts = await volumePage(m[1], m[2]);
+  else if ((m = path.match(/^\/p\/([^/]+)\/?$/))) parts = await projectPage(m[1]);
+  else if ((m = path.match(/^\/q\/(q[0-9]+)\/?$/))) parts = await singlePage(m[1]);
+  else parts = [el("p", { class: "err", text: "Unknown page" })];
+  main.replaceChildren(...parts.filter(Boolean));
+}
+
+route().catch(e => main.replaceChildren(el("p", { class: "err", text: "Could not load: " + e.message })));

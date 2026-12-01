@@ -31,4 +31,5 @@ try {
 finally { Pop-Location }
 $line = "{0}`t{1}`t{2}`t{3}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Session, ($Text -replace "`n", ' '), ($out -replace "`r?`n", ' ')
 Add-Content -Path $log -Value $line
-if ($out.TrimStart().StartsWith('OK')) { exit 0 } else { exit 1 }
+# claude may print notices (e.g. a sign-in expiry warning) before the reply, so look for OK on a line of its own.
+if ($out -match '(?m)^\s*OK\s*$' -or $out.TrimStart().StartsWith('OK')) { exit 0 } else { exit 1 }

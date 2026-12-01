@@ -23,14 +23,14 @@
         }
         'review-kit' = @{
             Engine         = 'compose'
-            Description    = 'Tile-pair review question sets and answers (internal only: LAN address, no proxy route)'
+            Description    = 'Review service: agents post questions, James answers (internal only: LAN address, no proxy route)'
             ComposeFiles   = @('nornir-docker/compose.review-kit.yaml')
             DefaultService = 'review-kit'
             Example        = 'nornir-docker/review-kit/example.review-kit.run.env'
-            Required       = @('REVIEW_KIT_BIND_HOST')
+            Required       = @('REVIEW_KIT_BIND_HOST', 'REVIEW_KIT_RELAY_OUT_SHARE')
             Secrets        = @()
-            DataDirs       = @('sets', 'answers')
-            HealthUrl      = 'http://{REVIEW_KIT_BIND_HOST}:{REVIEW_KIT_HOST_PORT}/'
+            DataDirs       = @('blobs', 'archive', 'sets', 'answers')
+            HealthUrl      = 'http://{REVIEW_KIT_BIND_HOST}:{REVIEW_KIT_HOST_PORT}/api/types'
             Images         = @('nornir-review-kit:latest')
             Ports          = @(8097)
             Os             = @('windows', 'linux')
