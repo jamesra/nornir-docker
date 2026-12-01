@@ -106,12 +106,20 @@ async function renderNav() {
   const add = (k, q) => { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q); };
   let tree;
   if (view === "type") {
-    all.forEach(q => add(q.type, q));
-    tree = [...groups].map(([t, qs]) => {
+    // image_overlap splits by what the answer changes (James, 2026-12-01): mosaic tile pairs and .stos section
+    // pairs are different work.
+    const OVERLAP_KINDS = { mosaic: "Tile overlap (mosaic)", stos: "Section overlap (.stos)" };
+    const kindOf = q => (q.type === "image_overlap" ? ((q.subject.transform || {}).kind || "other") : null);
+    all.forEach(q => add(kindOf(q) ? `${q.type}|${kindOf(q)}` : q.type, q));
+    tree = [...groups].map(([key, qs]) => {
+      const [t, kind] = key.split("|");
+      const title = kind ? (OVERLAP_KINDS[kind] || `${(TYPES[t] || {}).title || t} (${kind})`) : (TYPES[t] || {}).title || t;
       const n = qs.filter(q => q.status === "open" && !q.held).length;
-      const review = n ? el("a", { class: "review", href: `/next?type=${encodeURIComponent(t)}`, text: "review →",
-        title: `Answer the ${n} open ${t} questions one after another` }) : null;
-      return navGroup("t:" + t, (TYPES[t] || {}).title || t, review, qs);
+      const href = `/next?type=${encodeURIComponent(t)}` +
+        (kind && kind !== "other" ? `&transform_kind=${encodeURIComponent(kind)}` : "");
+      const review = n ? el("a", { class: "review", href, text: "review →",
+        title: `Answer the ${n} open ${title} questions one after another` }) : null;
+      return navGroup("t:" + key, title, review, qs);
     });
   } else {
     all.forEach(q => add(q.subject.volume, q));
