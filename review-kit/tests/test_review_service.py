@@ -135,6 +135,26 @@ def test_overlap_answer_data_checked(store):
     assert store.question(n)["latest"]["data"]["transform"]["translate"] == [12, -340]
 
 
+def test_tile_candidate_answers(store):
+    b = blob(store)
+    frames = [{"label": "repair", "image": "m"}, {"label": "2015", "image": "m"}]
+    place = {"a": {"image": "m", "ds": 4}, "b": {"image": "m", "ds": 4}}
+    [q1, q2, q3] = store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
+                                  "payload": {"frames": frames, "choices": [{"value": "repair", "label": "Repair place"}],
+                                              "place": place}} for _ in range(3)])
+    store.answer(qid_int(q1), {"answer": "more"})
+    assert store.question(qid_int(q1))["status"] == "open"
+    store.answer(qid_int(q1), {"answer": "mismerge", "data": {"marks": [{"point": [10, 20], "frame": "repair"}]}})
+    assert store.question(qid_int(q1))["status"] == "answered"
+    with pytest.raises(Invalid):
+        store.answer(qid_int(q2), {"answer": "placed"})
+    store.answer(qid_int(q2), {"answer": "placed", "data": {"transform": {"translate": [3, -4]}, "precision": 2}})
+    store.answer(qid_int(q3), {"answer": "none fits"})
+    with pytest.raises(Invalid, match="image"):
+        store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
+                       "payload": {"frames": frames, "place": {"a": {"image": "x", "ds": 4}, "b": {"image": "m", "ds": 4}}}}])
+
+
 def test_closeup_and_progress_keep_open(store):
     b = blob(store)
     [ap, task] = store.submit([

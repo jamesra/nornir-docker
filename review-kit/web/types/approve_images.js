@@ -1,6 +1,9 @@
 // approve_images: flicker / side by side / one at a time, all frames sharing one pan and zoom (drag, wheel, pinch).
 // A metrics table from payload.metrics. Close-up: press it, then tap a spot; the answer carries the full-res point
 // in that frame and the visible radius, and the question stays open until the agent's follow-up is answered.
+// Where a tile goes (James, 2026-12-01): "Mis-merge" (tap the wrong seams first; the answer carries the marks),
+// "Show more candidates" (keeps it open), and "None fits": with payload.place it opens the image_overlap placement
+// of the tile (place.b) on its neighbourhood (place.a) and answers "placed".
 
 export async function view(q, ctx) {
   const { el } = ctx;
@@ -8,7 +11,8 @@ export async function view(q, ctx) {
   const frames = await Promise.all(p.frames.map(async f => ({ ...f, ds: f.ds || 1, img: await ctx.loadImage(ctx.imageUrl(f.image)) })));
   const W0 = Math.max(...frames.map(f => f.img.naturalWidth * f.ds)), H0 = Math.max(...frames.map(f => f.img.naturalHeight * f.ds));
   const v = { cx: W0 / 2, cy: H0 / 2, s: 0 };   // full-res centre and screen px per full-res px (0: fit on first draw)
-  let mode = frames.length > 1 ? "flicker" : "single", cur = 0, timer = null, period = 700, closeup = false, mark = null;
+  let mode = frames.length > 1 ? "flicker" : "single", cur = 0, timer = null, period = 700, closeup = false, mark = null, marking = false;
+  const marks = [];
   const holder = el("div");
   let canvases = [];
 
@@ -29,6 +33,12 @@ export async function view(q, ctx) {
       g.setTransform(k * f.ds, 0, 0, k * f.ds, cv.width / 2 - v.cx * k, cv.height / 2 - v.cy * k);
       g.drawImage(f.img, 0, 0);
       g.setTransform(1, 0, 0, 1, 0, 0);
+      g.strokeStyle = "#ffeb3b"; g.lineWidth = 3 * dpr;
+      for (const m of marks) {
+        if (m.frame !== f.label) continue;
+        const x = cv.width / 2 + (m.point[1] - v.cx) * k, y = cv.height / 2 + (m.point[0] - v.cy) * k, r = 10 * dpr;
+        g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x + r, y - r); g.lineTo(x - r, y + r); g.stroke();
+      }
       if (mark && mark.frame === f.label) {
         g.strokeStyle = "#ff3b30"; g.lineWidth = 3 * dpr;
         g.beginPath();
@@ -67,7 +77,12 @@ export async function view(q, ctx) {
     const up = e => {
       if (!pts.has(e.pointerId)) return;
       pts.delete(e.pointerId);
-      if (!moved && closeup && pts.size === 0) {
+      if (!moved && marking && pts.size === 0) {
+        const f = frames[idx === null ? cur : idx];
+        marks.push({ point: toWorld(e.clientX, e.clientY).map(Math.round), frame: f.label });
+        markCount.textContent = ` ${marks.length} marked`;
+        draw();
+      } else if (!moved && closeup && pts.size === 0) {
         const point = toWorld(e.clientX, e.clientY);
         const r = cv.getBoundingClientRect();
         const f = frames[idx === null ? cur : idx];
@@ -123,14 +138,44 @@ export async function view(q, ctx) {
     closeBtn.classList.toggle("toggled", on);
     canvases.forEach(c => c.cv.classList.toggle("closeup", on));
   }
-  closeBtn.addEventListener("click", () => setCloseup(!closeup));
+  closeBtn.addEventListener("click", () => { if (!closeup) setMarking(false); setCloseup(!closeup); });
+  const markBtn = el("button", { type: "button", text: "Mark wrong seams: tap them" });
+  const markCount = el("span", { class: "meta" });
+  function setMarking(on) {
+    marking = on;
+    markBtn.classList.toggle("toggled", on);
+    canvases.forEach(c => c.cv.classList.toggle("closeup", on || closeup));
+  }
+  markBtn.addEventListener("click", () => { if (!marking) setCloseup(false); setMarking(!marking); });
+  const clearMarks = el("button", { type: "button", text: "Clear marks", onclick: () => { marks.length = 0; markCount.textContent = ""; draw(); } });
 
-  const choices = [...(p.choices || []), { value: "approve", label: "Approve" }, { value: "reject", label: "Reject" },
-    { value: "needs work", label: "Needs work…" }];
+  // Candidate questions (choices given) get the tile-placement answers; plain approvals keep approve/reject.
+  const candidates = (p.choices || []).length > 0;
+  const placeBox = el("div");
+  const choices = [...(p.choices || []),
+    ...(candidates ? [
+      { value: "mismerge", label: "Mis-merge: partly right in each", detail: "The tiles underneath are mis-merged. Mark the wrong seams first (optional)." },
+      { value: "more", label: "Show more candidates", detail: "These aren't enough to decide." },
+      { value: "none fits", label: p.place ? "None fits: place it myself" : "None fits", detail: p.place ? "Opens the tile on its neighbours to drag into place." : "" },
+    ] : []),
+    { value: "approve", label: "Approve" }, { value: "reject", label: "Reject" }, { value: "needs work", label: "Needs work…" }]
+    .filter(c => !candidates || !["approve", "reject"].includes(c.value));
   const chosen = ctx.latest && ctx.latest.answer;
+  async function choose(value) {
+    if (value === "mismerge") return ctx.answer("mismerge", { marks: marks.slice() });
+    if (value === "none fits" && p.place) {
+      const overlap = await import("./image_overlap.js");
+      placeBox.replaceChildren(el("h3", { text: "Place the tile yourself" }),
+        await overlap.view({ ...q, payload: { allow: ["translate"], ...p.place } }, ctx));
+      placeBox.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    return ctx.answer(value);
+  }
   const answerBar = el("div", { class: "options" }, choices.map(c => el("button", {
-    type: "button", "data-choice": c.value, class: (c.value === "approve" ? "primary " : "") + (chosen === c.value ? "chosen" : ""),
-    onclick: () => ctx.answer(c.value),
+    type: "button", "data-choice": c.value,
+    class: (c.value === "approve" ? "primary " : "") + (chosen === c.value || (c.value === "none fits" && chosen === "placed") ? "chosen" : ""),
+    onclick: () => choose(c.value),
   }, el("b", { text: c.label }), c.detail ? el("small", { text: c.detail }) : null)));
 
   const out = el("div", {}, el("div", { class: "bar" }, modeButtons, frameButtons, flickerBar), holder,
@@ -138,8 +183,8 @@ export async function view(q, ctx) {
       el("button", { type: "button", text: "Zoom +", onclick: () => zoomAt(1.5, ...centre()) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => zoomAt(1 / 1.5, ...centre()) }),
       el("button", { type: "button", text: "Fit", onclick: () => { v.s = 0; v.cx = W0 / 2; v.cy = H0 / 2; draw(); } }),
-      closeBtn),
-    metrics(p.metrics, el), answerBar);
+      closeBtn, candidates ? markBtn : null, candidates ? clearMarks : null, markCount),
+    metrics(p.metrics, el), answerBar, placeBox);
   function centre() { const r = canvases[0].cv.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, canvases[0].cv]; }
   build();
   window.addEventListener("resize", draw);

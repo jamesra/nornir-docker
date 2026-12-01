@@ -1,7 +1,7 @@
 {
   "type": "approve_images",
   "title": "Approve a result",
-  "description": "Look at the result (flicker, side by side or one at a time; pinch or wheel to zoom, drag to pan; all views move together) and approve, reject or ask for more work. Tap Close-up, then a spot, to ask the agent for a closer view there; the question stays open and the close-up appears under it.",
+  "description": "Look at the result (flicker, side by side or one at a time; pinch or wheel to zoom, drag to pan; all views move together) and approve, reject or ask for more work. Tap Close-up, then a spot, to ask the agent for a closer view there; the question stays open and the close-up appears under it. For where a tile goes: \"Mis-merge\" when it fits partly in each place (tap the wrong seams first), \"Show more candidates\" when these aren't enough, \"None fits: place it myself\" to drag it into place.",
   "default_payload": {},
   "payload": {
     "type": "object",
@@ -15,6 +15,9 @@
         }
       },
       "metrics": {"type": ["object", "array"]},
+      "place": {"type": "object", "required": ["a", "b"],
+                "properties": {"a": {"$ref": "#/definitions/frame"}, "b": {"$ref": "#/definitions/frame"},
+                               "start": {"type": "object"}, "allow": {"type": "array", "items": {"enum": ["translate", "rotate"]}}}},
       "choices": {
         "type": "array", "maxItems": 12,
         "items": {
@@ -26,6 +29,12 @@
           }
         }
       }
+    },
+    "definitions": {
+      "frame": {"type": "object", "required": ["image", "ds"],
+                "properties": {"image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}, "label": {"type": "string"},
+                               "hires": {"type": "object", "required": ["image", "ds"],
+                                         "properties": {"image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}}}}}
     }
   },
   "answers_from_payload": "choices",
@@ -36,6 +45,17 @@
     {"value": "closeup", "label": "Close-up", "keeps_open": true,
      "data": {"type": "object", "required": ["point", "frame"], "properties": {
        "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
-       "frame": {"type": "string"}, "radius": {"type": "number", "minimum": 0}}}}
+       "frame": {"type": "string"}, "radius": {"type": "number", "minimum": 0}}}},
+    {"value": "mismerge", "label": "Mis-merge: partly right in each",
+     "data": {"type": "object", "properties": {"marks": {"type": "array", "maxItems": 50, "items": {
+       "type": "object", "required": ["point", "frame"], "properties": {
+         "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "frame": {"type": "string"}}}}}}},
+    {"value": "more", "label": "Show more candidates", "keeps_open": true},
+    {"value": "none fits", "label": "None fits"},
+    {"value": "placed", "label": "Placed it myself",
+     "data": {"type": "object", "required": ["transform"], "properties": {
+       "transform": {"type": "object", "required": ["translate"], "properties": {
+         "translate": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "rotate": {"type": "number"}}},
+       "precision": {"type": "number", "minimum": 0}}}}
   ]
 }
