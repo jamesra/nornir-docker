@@ -105,3 +105,4 @@ body.navshown #nav { display: block; position: fixed; inset: 52px 0 0 0; z-index
 #nav .qid, #nav .sec { color: var(--muted); }
 .mark { display: inline-block; width: 1.1em; text-align: center; font-weight: 700; }
 .mark.done { color: var(--ok); } .mark.kick { color: #d4a000; } .mark.open, .mark.held { color: var(--muted); }
+#nav .navhide { display: flex; gap: 6px; align-items: center; font-size: .9rem; color: var(--muted); margin: 0 0 6px; cursor: pointer; }

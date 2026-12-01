@@ -96,7 +96,9 @@ function navGroup(key, title, extra, questions, children) {
 }
 
 async function renderNav() {
-  const all = (await api("/api/questions")).questions.filter(q => q.status !== "withdrawn" && q.status !== "superseded");
+  const hideAnswered = store.get("nav-hide-answered", "0") === "1";
+  const all = (await api("/api/questions")).questions.filter(q => q.status !== "withdrawn" && q.status !== "superseded" &&
+    !(hideAnswered && q.status === "answered"));
   const view = store.get("nav-view", "type");
   const tabs = el("div", { class: "navtabs" },
     ...[["type", "By type"], ["volume", "By volume"]].map(([v, label]) =>
@@ -130,7 +132,10 @@ async function renderNav() {
       return navGroup("v:" + v, v, null, qs, el("div", { class: "sub" }, sessions));
     });
   }
-  navEl.replaceChildren(tabs, all.length ? el("div", { class: "tree" }, tree) : el("p", { class: "muted", text: "No questions." }));
+  const hideBox = el("input", { type: "checkbox", checked: hideAnswered });
+  hideBox.addEventListener("change", () => { store.set("nav-hide-answered", hideBox.checked ? "1" : "0"); renderNav(); });
+  const hideLabel = el("label", { class: "navhide" }, hideBox, " Hide answered");
+  navEl.replaceChildren(tabs, hideLabel, all.length ? el("div", { class: "tree" }, tree) : el("p", { class: "muted", text: "No questions." }));
   const cur = navEl.querySelector("a.current");
   if (cur) cur.scrollIntoView({ block: "nearest" });
 }
