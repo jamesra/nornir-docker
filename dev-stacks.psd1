@@ -21,6 +21,20 @@
             Ports          = @()
             Os             = @('windows', 'linux')
         }
+        'review-kit' = @{
+            Engine         = 'compose'
+            Description    = 'Tile-pair review question sets and answers (internal only: LAN address, no proxy route)'
+            ComposeFiles   = @('nornir-docker/compose.review-kit.yaml')
+            DefaultService = 'review-kit'
+            Example        = 'nornir-docker/review-kit/example.review-kit.run.env'
+            Required       = @('REVIEW_KIT_BIND_HOST')
+            Secrets        = @()
+            DataDirs       = @('sets', 'answers')
+            HealthUrl      = 'http://{REVIEW_KIT_BIND_HOST}:{REVIEW_KIT_HOST_PORT}/'
+            Images         = @('nornir-review-kit:latest')
+            Ports          = @(8097)
+            Os             = @('windows', 'linux')
+        }
         'nornir-cursor-worker' = @{
             Engine      = 'script'
             Description = 'Cursor self-hosted agent worker'

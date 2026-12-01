@@ -1,0 +1,21 @@
+# Review kit: hosts tile-pair question sets and stores James's answers (rescue-damaged-section skill).
+#
+# Internal only (James, 2026-12-01: "I want it internal only"): published on the workstation's LAN address,
+# no Nginx Proxy Manager route, no public DNS name, no port forward.
+#
+#   pwsh D:\src\git\connectomes-deploy\stack.ps1 review-kit up|rebuild|logs|down
+#
+# Data (sets/ and answers/) lives in STACK_DATA_DIR (D:\Docker\Data\review-kit on the workstation).
+name: review-kit
+
+services:
+  review-kit:
+    build:
+      context: ..
+      dockerfile: nornir-docker/review-kit/Dockerfile
+    image: nornir-review-kit:latest
+    restart: unless-stopped
+    volumes:
+      - ${STACK_DATA_DIR:?STACK_DATA_DIR must be set (stack.ps1 exports it)}:/data
+    ports:
+      - "${REVIEW_KIT_BIND_HOST:-127.0.0.1}:${REVIEW_KIT_HOST_PORT:-8097}:8097"
