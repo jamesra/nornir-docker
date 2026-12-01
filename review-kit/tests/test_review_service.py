@@ -105,6 +105,14 @@ def test_new_type_from_files_only(dirs, store):
 
 
 # ---- answers ---------------------------------------------------------------------------------------------------
+def test_choose_one_about_tiles_needs_images(store):
+    with pytest.raises(Invalid, match="add images"):
+        store.submit([choose(subject={"volume": "RC2", "sections": [850], "items": ["tile 1219"]})])
+    with pytest.raises(Invalid, match="add images"):
+        store.submit([choose(subject={"volume": "RC2", "sections": [850], "transform": {"kind": "mosaic", "name": "m"}})])
+    store.submit([choose(subject={"volume": "RC2", "sections": [226, 225]})])  # a decision about a section pair is fine
+
+
 def test_choose_one_other_needs_note_and_latest_wins(store):
     [i] = store.submit([choose(payload={"options": [{"value": "a", "label": "Pyre"}, {"value": "b", "label": "Leave"}]})])
     n = qid_int(i)

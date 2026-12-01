@@ -279,6 +279,12 @@ class Store:
             raise Invalid(f"project '{q['project']}' belongs to volume {project['volume']}, "
                           f"not {q['subject']['volume']}")
         images = q.get("images", {})
+        subject = q["subject"]
+        if (qtype.get("images_required_for_tiles") and not images
+                and (subject.get("items") or subject.get("transform", {}).get("kind") == "mosaic")):
+            # James, 2026-12-01, on a tile choice asked without images: "I need to see the tiles to decide."
+            raise Invalid(f"add images: a {q['type']} question about tiles or a mosaic must show them "
+                          "(for where a tile goes, use approve_images with one frame per candidate)")
         for key in walk_strings(payload, "image"):
             if key not in images:
                 raise Invalid(f"payload refers to image '{key}', which is not in 'images'")

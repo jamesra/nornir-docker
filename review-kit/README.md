@@ -78,7 +78,7 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
 
 | type | for | answers |
 |---|---|---|
-| `choose_one` | pick one option, or yes/no (the default options) | the option values, `other` (needs a note) |
+| `choose_one` | pick one option, or yes/no (the default options); refused without images when the subject has `items` or a mosaic transform | the option values, `other` (needs a note) |
 | `image_overlap` | place image B on A; `allow: ["translate", "rotate"]`; `versions` to judge | `placed` {transform}, `version` {label}, `all wrong`, `no overlap`, `unsure` |
 | `approve_images` | flicker, side by side or single, with shared pan and zoom; `metrics`; `choices` | `approve`, `reject`, `needs work` (note), choices, `closeup` {point, frame, radius} (keeps the question open) |
 | `task` | hand work with instructions, links and an item checklist | `progress` {items} (keeps it open), `done` {items} |

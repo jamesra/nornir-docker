@@ -2,6 +2,7 @@
   "type": "choose_one",
   "title": "Choose one",
   "description": "Pick one option. Put any condition in the note (\"b, if there is a copy on Y:\"). Use Other to answer in your own words. With no options given, the choices are Yes and No.",
+  "images_required_for_tiles": true,
   "default_payload": {"options": [{"value": "yes", "label": "Yes"}, {"value": "no", "label": "No"}]},
   "payload": {
     "type": "object",
