@@ -11,11 +11,11 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; padding: 0 16px 80px; }
 a { color: var(--accent); }
 header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line);
-  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 8px 0; max-width: 1100px; margin: 0 auto; }
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 8px 0; max-width: 1600px; margin: 0 auto; }
 header.top .home { font-weight: 700; text-decoration: none; color: var(--ink); }
 header.top .nextlink { margin-left: auto; }
 #crumbs { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-main { max-width: 1100px; margin: 12px auto 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+main { max-width: 1600px; margin: 12px auto 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 h1 { margin: 0; font-size: 1.35rem; } h2 { margin: 0; font-size: 1.15rem; } h3 { margin: 8px 0 4px; font-size: 1rem; }
 .muted, .meta { color: var(--muted); } .meta { font-size: .9rem; overflow-wrap: anywhere; }
 .card { background: var(--card); border-radius: 10px; padding: 14px; border: 2px solid transparent; min-width: 0; }
@@ -56,7 +56,7 @@ td, th { border-bottom: 1px solid var(--line); padding: 4px 10px 4px 0; text-ali
 .pager { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .pager .pos { color: var(--muted); }
 /* image views */
-.stage { position: relative; overflow: auto; background: var(--stage); border-radius: 6px; height: min(70vh, 640px); touch-action: pan-x pan-y; }
+.stage { position: relative; overflow: auto; background: var(--stage); border-radius: 6px; height: max(320px, calc(100vh - 260px)); touch-action: pan-x pan-y; }
 .world { position: relative; }
 .world img { position: absolute; user-select: none; -webkit-user-drag: none; max-width: none; transform-origin: 50% 50%; }
 .world img.b { cursor: grab; touch-action: none; outline: 2px solid #ffb000; }
@@ -73,3 +73,8 @@ canvas.pan.closeup { cursor: crosshair; }
 .items label { display: flex; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 4px 0; }
 select { font: inherit; padding: 6px; border-radius: 8px; min-height: 40px; }
 .pairs canvas.pan { height: min(45vh, 420px); }
+/* placement in full screen (Fullscreen API) or as a fixed overlay where that API is missing (iPhone) */
+.placement:fullscreen, .placement.overlay { background: var(--bg); padding: 8px 12px; overflow: auto; display: flex; flex-direction: column; }
+.placement.overlay { position: fixed; inset: 0; z-index: 50; }
+.placement:fullscreen h3, .placement.overlay h3 { display: none; }
+.placement:fullscreen .stage, .placement.overlay .stage { flex: 1 1 auto; height: auto; min-height: 240px; }

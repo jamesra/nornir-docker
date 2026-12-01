@@ -83,6 +83,11 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
   - B is rotated by `rotate` degrees, counter-clockwise on screen, about its centre.
   - B's unrotated origin is at `translate`.
   - A frame is `{"image": key, "ds": full-res px per image px}`.
+  - **A placement is approximate** (James, 2026-12-01). `placed` carries `data.precision`, the full-res px per screen
+    px when he saved. The agent may nudge it to the best-scoring placement within about 3 x precision and should say
+    by how much (`rescue-damaged-section/scripts/review_kit/nudge_placement.py` does it).
+  - A frame may add `"hires": {"image": key, "ds": n}`, a finer copy of the same image. The view switches to it
+    when it draws the tile at more than 3/4 of the normal image's pixels (large screens, full screen, zoomed in).
 
 **Adding a type** needs no server change:
 1. Add `schema/types/<type>.json`, containing:

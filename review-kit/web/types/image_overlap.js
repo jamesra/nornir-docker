@@ -3,7 +3,20 @@
 // Transform convention (schema/types/image_overlap.json): B's image in A's image frame, full-res px [dy, dx];
 // B is rotated by `rotate` degrees counter-clockwise on screen about its centre, its unrotated origin at translate.
 
+// A frame may carry "hires": {"image", "ds"}, a finer copy of the same image. The views start with the normal image
+// and switch to the finer one once they draw it at more than 3/4 of its own pixels ("if there is room").
+
 function frameSize(f, img) { return [img.naturalHeight * f.ds, img.naturalWidth * f.ds]; }
+
+// Lazily loaded finer image for a frame; resolves to null when the frame has none or it fails to load.
+function hiresLoader(f, ctx) {
+  let promise = null;
+  return () => {
+    if (!f.hires) return Promise.resolve(null);
+    if (!promise) promise = ctx.loadImage(ctx.imageUrl(f.hires.image)).catch(() => null);
+    return promise;
+  };
+}
 
 export async function view(q, ctx) {
   const { el } = ctx;
@@ -11,13 +24,14 @@ export async function view(q, ctx) {
   const [imgA, imgB] = await Promise.all([ctx.loadImage(ctx.imageUrl(p.a.image)), ctx.loadImage(ctx.imageUrl(p.b.image))]);
   const [ah, aw] = frameSize(p.a, imgA), [bh, bw] = frameSize(p.b, imgB);
   const sizes = { ah, aw, bh, bw };
+  const hires = { a: hiresLoader(p.a, ctx), b: hiresLoader(p.b, ctx) };
   const out = el("div");
-  if ((p.versions || []).length) out.append(versionsView(q, ctx, imgA, imgB, sizes));
-  out.append(placementView(q, ctx, imgA, imgB, sizes));
+  if ((p.versions || []).length) out.append(versionsView(q, ctx, imgA, imgB, sizes, hires));
+  out.append(placementView(q, ctx, imgA, imgB, sizes, hires));
   return out;
 }
 
-function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }) {
+function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   const { el } = ctx;
   const p = q.payload;
   const rotatable = (p.allow || []).includes("rotate");
@@ -44,6 +58,30 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }) {
       height: bh * z + "px", transform: `rotate(${-rot}deg)` });
     readout.textContent = `B at dy ${Math.round(off[0])}, dx ${Math.round(off[1])}` + (rotatable ? `, ${rot.toFixed(2)}°` : "") + " full-res px";
     if (rotSlider) rotSlider.value = String(rot);
+    upgrade();
+  }
+  // Swap in the finer images once A or B is drawn larger than the normal image's own pixels.
+  const dpr = () => window.devicePixelRatio || 1;
+  function upgrade() {
+    [[imA, imgA, aw, hires.a], [imB, imgB, bw, hires.b]].forEach(([im, base, w, load]) => {
+      if (im.dataset.hires || w * z * dpr() <= base.naturalWidth * 0.75) return;
+      im.dataset.hires = "loading";
+      load().then(h => { if (h) { im.src = h.src; im.dataset.hires = "yes"; } else im.dataset.hires = "none"; });
+    });
+  }
+  // Zoom so the overlap of A and B (at the current placement) plus a quarter tile around it fills the stage, and
+  // centre on it; when they don't overlap, fit both whole.
+  function fit() {
+    let ux0 = Math.max(0, off[1]), ux1 = Math.min(aw, off[1] + bw), uy0 = Math.max(0, off[0]), uy1 = Math.min(ah, off[0] + bh);
+    if (ux1 - ux0 > 0.02 * aw && uy1 - uy0 > 0.02 * ah) {
+      const m = 0.25 * Math.max(aw, ah);
+      ux0 -= m; ux1 += m; uy0 -= m; uy1 += m;
+    } else {
+      ux0 = Math.min(0, off[1]); ux1 = Math.max(aw, off[1] + bw); uy0 = Math.min(0, off[0]); uy1 = Math.max(ah, off[0] + bh);
+    }
+    z = 0.95 * Math.min((stage.clientWidth || 600) / (ux1 - ux0), (stage.clientHeight || 400) / (uy1 - uy0));
+    layout();
+    centreOn((uy0 + uy1) / 2, (ux0 + ux1) / 2);
   }
   function centreOn(fy, fx) {
     stage.scrollLeft = (fx - x0) * z - stage.clientWidth / 2;
@@ -93,25 +131,36 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }) {
   }
   const chosen = ctx.latest && ctx.latest.answer;
   const transform = () => (rotatable ? { translate: off.map(Math.round), rotate: +rot.toFixed(2) } : { translate: off.map(Math.round) });
-  const box = el("div", {},
+  // James (2026-12-01): a placement is approximate; the agent may nudge it a few pixels to a higher score.
+  // precision = full-res px per screen px when he saved, so "a few pixels" can be measured in his view.
+  const precision = () => +(1 / z).toFixed(2);
+  const fullBtn = el("button", { type: "button", text: "Full screen" });
+  const box = el("div", { class: "placement" },
     el("h3", { text: "Place B (orange) on A (blue)" }), stage, el("div", { class: "bar" }, readout), rotBar,
     el("div", { class: "bar" },
       el("label", {}, "B opacity", opacity), hide,
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
+      el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn,
       el("button", { type: "button", text: "Reset", onclick: () => { const t = initial(); off = t.translate.slice(); rot = +(t.rotate || 0); layout(); } }),
       nudgePad),
     el("div", { class: "bar" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save placement",
-        onclick: () => ctx.answer("placed", { transform: transform() }) }),
+        onclick: () => ctx.answer("placed", { transform: transform(), precision: precision() }) }),
       el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap") }),
       el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", onclick: () => ctx.answer("unsure") })));
-  requestAnimationFrame(() => {
-    const width = stage.clientWidth || 600;
-    z = Math.max(0.45 * width, Math.min(0.8 * width, 320)) / aw;
-    layout();
-    centreOn((off[0] + bh / 2 + ah / 2) / 2, (off[1] + bw / 2 + aw / 2) / 2);
+  // Full screen: the placement box fills the screen (CSS .placement:fullscreen) and refits; falls back to a
+  // fixed overlay where the Fullscreen API is missing (iPhone Safari).
+  const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");
+  fullBtn.addEventListener("click", () => {
+    if (isFull()) {
+      if (document.fullscreenElement) document.exitFullscreen(); else { box.classList.remove("overlay"); refit(); }
+    } else if (box.requestFullscreen) box.requestFullscreen().catch(() => { box.classList.add("overlay"); refit(); });
+    else { box.classList.add("overlay"); refit(); }
   });
+  const refit = () => requestAnimationFrame(() => { fullBtn.textContent = isFull() ? "Exit full screen" : "Full screen"; fit(); });
+  document.addEventListener("fullscreenchange", refit);
+  requestAnimationFrame(fit);
   return box;
 }
 
@@ -127,8 +176,8 @@ function region(versions, { ah, aw, bh, bw }) {
   return { y0, x0, y1, x1 };
 }
 
-function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label) {
-  const k = 1000 / Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
+function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx) {
+  const k = (maxPx || 1000) / Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
   canvas.width = Math.round((reg.x1 - reg.x0) * k);
   canvas.height = Math.round((reg.y1 - reg.y0) * k);
   const g = canvas.getContext("2d");
@@ -150,7 +199,13 @@ function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label) {
   }
 }
 
-function versionsView(q, ctx, imgA, imgB, sizes) {
+// Canvas resolution: the holder's width in device px (one view per version shares it), 1000 to 2400.
+function canvasPx(holder, n) {
+  const w = (holder.clientWidth || 1000) * (window.devicePixelRatio || 1) / (n && holder.clientWidth > 600 ? Math.min(n, 2) : 1);
+  return Math.max(1000, Math.min(2400, Math.round(w)));
+}
+
+function versionsView(q, ctx, imgA, imgB, sizes, hires) {
   const { el } = ctx;
   const versions = q.payload.versions;
   const reg = region(versions, sizes);
@@ -160,14 +215,14 @@ function versionsView(q, ctx, imgA, imgB, sizes) {
     clearInterval(timer); timer = null;
     if (show === "flicker") {
       const cv = el("canvas", { class: "view" });
-      const draw = () => drawPair(cv, imgA, imgB, sizes, reg, versions[i].transform, mode, versions[i].label);
+      const draw = () => drawPair(cv, imgA, imgB, sizes, reg, versions[i].transform, mode, versions[i].label, canvasPx(holder));
       draw();
       if (versions.length > 1) timer = setInterval(() => { i = (i + 1) % versions.length; draw(); }, period);
       holder.replaceChildren(cv);
     } else {
       holder.replaceChildren(el("div", { class: "pairs" }, versions.map(v => {
         const cv = el("canvas", { class: "view" });
-        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label);
+        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder, versions.length));
         const t = v.transform;
         return el("figure", {}, cv, el("figcaption", { text: `${v.label}: B at dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${t.rotate}°` : ""}` }));
       })));
@@ -192,6 +247,16 @@ function versionsView(q, ctx, imgA, imgB, sizes) {
     el("div", { class: "bar" }, showButtons, el("label", {}, "Draw", drawSel), el("label", {}, "Frame time", speed)),
     holder, el("div", { class: "bar" }, pick));
   build();
+  // Canvas px per full-res px vs the normal images' own resolution: load the finer images when they would show.
+  requestAnimationFrame(() => {
+    const k = canvasPx(holder) / Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
+    if (k * sizes.aw <= imgA.naturalWidth * 0.75 && k * sizes.bw <= imgB.naturalWidth * 0.75) return;
+    Promise.all([hires.a(), hires.b()]).then(([ha, hb]) => {
+      if (!ha && !hb) return;
+      imgA = ha || imgA; imgB = hb || imgB;
+      build();
+    });
+  });
   return box;
 }
 

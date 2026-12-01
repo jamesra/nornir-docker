@@ -315,20 +315,32 @@ async function nextPage() {
   const filters = params.toString();
   const list = (await api(`/api/questions?status=open&held=0${filters ? "&" + filters : ""}`)).questions;
   crumbs({ text: "Next" + (filters ? ` (${[...params.values()].join(", ")})` : "") });
-  if (!list.length) return [el("h1", { text: "Nothing open" }), el("p", {}, el("a", { href: "/", text: "Back to the overview" }))];
-  let i = at ? list.findIndex(q => q.id >= at) : 0;
-  if (i < 0) i = 0;
-  const go = j => { const p = new URLSearchParams(params); p.set("at", list[j].id); location.search = p.toString(); };
-  const q = await api(`/api/questions/${list[i].id}`);
+  // The last question answered here (per browser tab), so a wrong answer can be changed after the auto-advance.
+  let last = null;
+  try { last = sessionStorage.getItem("review-last-answered"); } catch { /* storage blocked: no link */ }
+  const go = id => { const p = new URLSearchParams(params); p.set("at", id); location.search = p.toString(); };
+  const changeLast = last && last !== at
+    ? el("button", { type: "button", text: `↶ Change last answer (${last})`, onclick: () => go(last) }) : null;
+  if (!list.length && !at) {
+    return [el("h1", { text: "Nothing open" }), changeLast, el("p", {}, el("a", { href: "/", text: "Back to the overview" }))];
+  }
+  // at= may name an answered question (browser Back, or "Change last answer"): show it anyway so it can be changed.
+  const idx = at ? list.findIndex(x => x.id === at) : 0;
+  const q = await api(`/api/questions/${idx >= 0 ? list[idx].id : at}`);
+  const before = list.filter(x => x.id < q.id), after = list.filter(x => x.id > q.id);
   const pager = el("div", { class: "pager" },
-    el("button", { type: "button", text: "← Prev", disabled: i === 0, onclick: () => go(i - 1) }),
-    el("span", { class: "pos", text: `${i + 1} of ${list.length} open` }),
-    el("button", { type: "button", text: "Skip →", disabled: i === list.length - 1, onclick: () => go(i + 1) }));
+    el("button", { type: "button", text: "← Prev", disabled: !before.length, onclick: () => go(before[before.length - 1].id) }),
+    el("span", { class: "pos", text: idx >= 0 ? `${idx + 1} of ${list.length} open` : `${q.status}; ${list.length} open` }),
+    el("button", { type: "button", text: idx >= 0 ? "Skip →" : "Next open →", disabled: !after.length && !(idx < 0 && before.length),
+      onclick: () => go((after[0] || before[0]).id) }),
+    changeLast);
   const parts = await questionPage(q, {
     onAnswered: r => {
+      try { sessionStorage.setItem("review-last-answered", q.id); } catch { /* storage blocked */ }
       if (r.status === "open") return;
-      if (i + 1 < list.length) setTimeout(() => go(i + 1), 700);
-      else setTimeout(() => location.reload(), 700);
+      const next = after[0] || before[0];
+      if (next) setTimeout(() => go(next.id), 700);
+      else setTimeout(() => { const p = new URLSearchParams(params); location.search = p.toString(); }, 700);
     },
   });
   return [pager, ...parts];

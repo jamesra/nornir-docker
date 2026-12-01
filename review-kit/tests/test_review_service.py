@@ -215,7 +215,10 @@ def test_cleanup_after_7_days_never_open_ones(store, monkeypatch):
 
 def test_blob_shared_by_two_questions_kept(store, monkeypatch):
     [a, _b] = store.submit([overlap(store), overlap(store)])
-    store.answer(qid_int(a), {"answer": "unsure"})
+    # James (2026-12-01): "Unsure" without a note is refused, so he can't advance before typing it.
+    with pytest.raises(store_mod.Invalid, match="needs a note"):
+        store.answer(qid_int(a), {"answer": "unsure"})
+    store.answer(qid_int(a), {"answer": "unsure", "note": "can't tell at this zoom"})
     name = store.question(qid_int(a))["images"]["a"]["blob"]
     later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=30)
     monkeypatch.setattr(store_mod, "utcnow", lambda: later)
