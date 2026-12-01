@@ -58,6 +58,12 @@ export async function view(q, ctx) {
   const sizes = { ah, aw, bh, bw };
   const hires = { a: hiresLoader(p.a, ctx), b: hiresLoader(p.b, ctx) };
   const out = el("div");
+  // payload.pyre_stos: the .stos as a Windows path James's PC can open (drive or UNC). Needs Pyre 1.8.15+, which
+  // registers pyre:// (James, 2026-12-01: "needs to have a link to open pyre").
+  if (p.pyre_stos) {
+    out.append(el("p", { class: "bar" }, el("a", { class: "pyre", href: "pyre://open?stos=" + encodeURIComponent(p.pyre_stos),
+      text: "Open in Pyre", title: p.pyre_stos }), el("span", { class: "meta", text: " " + p.pyre_stos })));
+  }
   if ((p.versions || []).length) out.append(versionsView(q, ctx, imgA, imgB, sizes, hires));
   out.append(placementView(q, ctx, imgA, imgB, sizes, hires));
   return out;

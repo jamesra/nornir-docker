@@ -15,7 +15,8 @@
         "items": {"type": "object", "required": ["label", "transform"],
                   "properties": {"label": {"type": "string", "maxLength": 100}, "transform": {"$ref": "#/definitions/transform"}}}
       },
-      "allow": {"type": "array", "items": {"enum": ["translate", "rotate"]}}
+      "allow": {"type": "array", "items": {"enum": ["translate", "rotate"]}},
+      "pyre_stos": {"type": "string"}
     },
     "definitions": {
       "frame": {"type": "object", "required": ["image", "ds"],
