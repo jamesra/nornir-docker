@@ -6,6 +6,38 @@
 // A frame may carry "hires": {"image", "ds"}, a finer copy of the same image. The views start with the normal image
 // and switch to the finer one once they draw it at more than 3/4 of its own pixels ("if there is room").
 
+// Colour overlay (James, 2026-12-01): A magenta, B green, added together. Where they match the overlap is grey;
+// any offset shows as magenta and green fringes.
+const MAGENTA = "#ff00ff", GREEN = "#00ff00";
+const tintCache = new Map();
+
+// A canvas holding img multiplied by colour (keeps grey levels in that colour's channels).
+function tintCanvas(img, colour) {
+  const key = img.src + "|" + colour;
+  if (!tintCache.has(key)) {
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const g = c.getContext("2d");
+    g.drawImage(img, 0, 0);
+    g.globalCompositeOperation = "multiply";
+    g.fillStyle = colour; g.fillRect(0, 0, c.width, c.height);
+    tintCache.set(key, { canvas: c, url: null });
+  }
+  return tintCache.get(key);
+}
+
+// Object URL of the tinted image (for <img>), made once per image and colour.
+function tintUrl(img, colour) {
+  const t = tintCanvas(img, colour);
+  // A linked image from another host taints the canvas (no read-back): show it untinted then.
+  if (!t.url) {
+    t.url = new Promise(resolve => {
+      try { t.canvas.toBlob(b => resolve(b ? URL.createObjectURL(b) : img.src), "image/png"); } catch { resolve(img.src); }
+    });
+  }
+  return t.url;
+}
+
 function frameSize(f, img) { return [img.naturalHeight * f.ds, img.naturalWidth * f.ds]; }
 
 // Lazily loaded finer image for a frame; resolves to null when the frame has none or it fails to load.
@@ -45,6 +77,15 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   const world = el("div", { class: "world" });
   const imA = el("img", { class: "a", src: imgA.src, alt: "A", draggable: "false" });
   const imB = el("img", { class: "b", src: imgB.src, alt: "B", draggable: "false", tabindex: "0" });
+  const cur = { a: imgA, b: imgB };  // the images shown (the hires copies once loaded)
+  let colour = true;
+  async function applySrc() {
+    const want = colour;
+    const [sa, sb] = colour ? await Promise.all([tintUrl(cur.a, MAGENTA), tintUrl(cur.b, GREEN)]) : [cur.a.src, cur.b.src];
+    if (want !== colour) return;  // toggled again meanwhile
+    imA.src = sa; imB.src = sb;
+    imB.style.mixBlendMode = colour ? "screen" : "";
+  }
   world.append(imA, imB);
   stage.append(world);
   const readout = el("span", { class: "readout" });
@@ -63,10 +104,10 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   // Swap in the finer images once A or B is drawn larger than the normal image's own pixels.
   const dpr = () => window.devicePixelRatio || 1;
   function upgrade() {
-    [[imA, imgA, aw, hires.a], [imB, imgB, bw, hires.b]].forEach(([im, base, w, load]) => {
+    [["a", imA, imgA, aw, hires.a], ["b", imB, imgB, bw, hires.b]].forEach(([side, im, base, w, load]) => {
       if (im.dataset.hires || w * z * dpr() <= base.naturalWidth * 0.75) return;
       im.dataset.hires = "loading";
-      load().then(h => { if (h) { im.src = h.src; im.dataset.hires = "yes"; } else im.dataset.hires = "none"; });
+      load().then(h => { if (h) { cur[side] = h; im.dataset.hires = "yes"; applySrc(); } else im.dataset.hires = "none"; });
     });
   }
   // Zoom so the overlap of A and B (at the current placement) plus a quarter tile around it fills the stage, and
@@ -108,9 +149,18 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
     if (k) { e.preventDefault(); nudge(k[0] * (e.shiftKey ? 10 : 1), k[1] * (e.shiftKey ? 10 : 1)); }
   });
 
-  const opacity = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "0.5" });
+  const opacity = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1" });
   opacity.addEventListener("input", () => { imB.style.opacity = opacity.value; });
-  imB.style.opacity = "0.5";
+  imB.style.opacity = "1";
+  const colourBtn = el("button", { type: "button", class: "toggled", text: "Colour overlay",
+    title: "A magenta, B green: matching detail turns grey, offsets show coloured fringes" });
+  colourBtn.addEventListener("click", () => {
+    colour = !colour;
+    colourBtn.classList.toggle("toggled", colour);
+    opacity.value = colour ? "1" : "0.5"; imB.style.opacity = opacity.value;
+    applySrc();
+  });
+  applySrc();
   const hide = el("button", { type: "button", text: "Hold: hide B" });
   const show = vis => { imB.style.visibility = vis ? "visible" : "hidden"; };
   hide.addEventListener("pointerdown", () => show(false));
@@ -136,9 +186,10 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   const precision = () => +(1 / z).toFixed(2);
   const fullBtn = el("button", { type: "button", text: "Full screen" });
   const box = el("div", { class: "placement" },
-    el("h3", { text: "Place B (orange) on A (blue)" }), stage, el("div", { class: "bar" }, readout), rotBar,
+    el("h3", { text: "Place B (orange frame, green) on A (blue frame, magenta)" }), stage,
+    el("div", { class: "bar" }, readout), rotBar,
     el("div", { class: "bar" },
-      el("label", {}, "B opacity", opacity), hide,
+      colourBtn, el("label", {}, "B opacity", opacity), hide,
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
       el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn,
@@ -186,10 +237,14 @@ function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx) {
   const [dy, dx] = t.translate;
   const cx = (dx + sizes.bw / 2 - reg.x0) * k, cy = (dy + sizes.bh / 2 - reg.y0) * k;
   const rb = [-sizes.bw * k / 2, -sizes.bh * k / 2, sizes.bw * k, sizes.bh * k];
-  const drawA = () => { g.drawImage(imgA, ...ra); g.lineWidth = 2; g.strokeStyle = "#4aa3ff"; g.strokeRect(...ra); };
+  const colour = mode === "colour";
+  const srcA = colour ? tintCanvas(imgA, MAGENTA).canvas : imgA, srcB = colour ? tintCanvas(imgB, GREEN).canvas : imgB;
+  const drawA = () => { g.drawImage(srcA, ...ra); g.lineWidth = 2; g.strokeStyle = "#4aa3ff"; g.strokeRect(...ra); };
   const drawB = alpha => {
     g.save(); g.translate(cx, cy); g.rotate(-(t.rotate || 0) * Math.PI / 180); g.globalAlpha = alpha;
-    g.drawImage(imgB, ...rb); g.globalAlpha = 1; g.lineWidth = 2; g.strokeStyle = "#ffb000"; g.strokeRect(...rb); g.restore();
+    if (colour) g.globalCompositeOperation = "screen";
+    g.drawImage(srcB, ...rb); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+    g.lineWidth = 2; g.strokeStyle = "#ffb000"; g.strokeRect(...rb); g.restore();
   };
   if (mode === "a") { drawB(1); drawA(); } else if (mode === "blend") { drawA(); drawB(0.5); } else { drawA(); drawB(1); }
   if (label) {
@@ -209,7 +264,7 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires) {
   const { el } = ctx;
   const versions = q.payload.versions;
   const reg = region(versions, sizes);
-  let mode = "b", show = "flicker", i = 0, timer = null, period = 700;
+  let mode = "colour", show = "flicker", i = 0, timer = null, period = 700;
   const holder = el("div");
   function build() {
     clearInterval(timer); timer = null;
@@ -231,7 +286,8 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires) {
   }
   const showButtons = [["flicker", "Flicker"], ["pair", "One view per version"]].map(([s, label]) =>
     el("button", { type: "button", "data-show": s, text: label, onclick: () => { show = s; build(); } }));
-  const drawSel = el("select", {}, el("option", { value: "b", text: "B on top" }), el("option", { value: "a", text: "A on top" }),
+  const drawSel = el("select", {}, el("option", { value: "colour", text: "Colour overlay (A magenta, B green)" }),
+    el("option", { value: "b", text: "B on top" }), el("option", { value: "a", text: "A on top" }),
     el("option", { value: "blend", text: "50/50 blend" }));
   drawSel.addEventListener("change", () => { mode = drawSel.value; build(); });
   const speed = el("input", { type: "range", min: "150", max: "2000", step: "50", value: String(period) });

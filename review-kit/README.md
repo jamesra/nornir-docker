@@ -89,6 +89,12 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
   - **A placement is approximate** (James, 2026-12-01). `placed` carries `data.precision`, the full-res px per screen
     px when he saved. The agent may nudge it to the best-scoring placement within about 3 x precision and should say
     by how much (`rescue-damaged-section/scripts/review_kit/nudge_placement.py` does it).
+  - The placement and versions views draw a colour overlay by default (A magenta, B green, added): matching detail
+    is grey, offsets show coloured fringes.
+  - **One decision per question** (James, 2026-12-01). A question about how two tiles overlap is an
+    `image_overlap` with `versions` (each candidate placement) and the tiles' `hires` copies, never pre-rendered
+    composites in `approve_images`: he needs full resolution, the colour overlay, and the option to place them
+    himself. Keep `image_overlap` prompts open questions ("How do 63 and 64 overlap?"), not yes/no.
   - A frame may add `"hires": {"image": key, "ds": n}`, a finer copy of the same image. The view switches to it
     when it draws the tile at more than 3/4 of the normal image's pixels (large screens, full screen, zoomed in).
 
