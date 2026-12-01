@@ -17,6 +17,10 @@
   Session that tracks James's queue (default 'Dispatcher RC'). It gets every answer through
   <NORNIR_DOCKER_USER_ROOT>\Logs\review-kit\dispatcher-inbox.log (one block per burst; it reads the file each turn,
   because headless runs can't message Remote Control sessions) and relays to owners the notifier can't reach.
+  Owners: a Remote Control session can only be reached by address. <NORNIR_DOCKER_USER_ROOT>\Logs\review-kit\
+  owner-addresses.json maps session names to "bridge:session_..." addresses (a session's id is the one in its
+  Claude-Session line); it is re-read every round. The dispatcher gets a short wake-up message at its address too,
+  because it reads the inbox file only when it takes a turn.
 .EXAMPLE
   Start-Process pwsh -ArgumentList '-NoProfile','-File','D:\src\git\nornir\nornir-docker\agent\host-scripts\Watch-ReviewAnswers.ps1'
 #>
@@ -34,6 +38,15 @@ $stateDir = Join-Path $root 'Logs\review-kit'
 $null = New-Item -ItemType Directory -Force -Path $stateDir
 $cursorFile = Join-Path $stateDir 'watch-cursor.txt'
 $inboxFile = Join-Path $stateDir 'dispatcher-inbox.log'
+$addressFile = Join-Path $stateDir 'owner-addresses.json'
+
+function Get-Address([string]$name) {
+    if (Test-Path $addressFile) {
+        $map = Get-Content $addressFile -Raw | ConvertFrom-Json -AsHashtable
+        if ($map.ContainsKey($name)) { return $map[$name] }
+    }
+    $name
+}
 $Host.UI.RawUI.WindowTitle = 'review answers watcher'
 
 $createdNew = $false
@@ -98,7 +111,7 @@ while ($true) {
                 if ($delivered.Contains($t)) { continue }
                 $text = "James answered $($byOwner[$t].Count) review question(s) on $Server :`n" + ($byOwner[$t] -join "`n") +
                     "`nFull answers: GET $Server/api/answers?since=$cursor"
-                & $notify -Session $t -Text $text
+                & $notify -Session (Get-Address $t) -Text $text
                 $ok = $LASTEXITCODE -eq 0
                 Write-Host "$(Get-Date -Format s) $($byOwner[$t].Count) answer(s) to $t : $(if ($ok) { 'sent' } else { 'NOT reachable' })"
                 if ($ok) { [void]$delivered.Add($t) } else { $unreached.Add($t) }
@@ -117,6 +130,11 @@ while ($true) {
             }
             catch { Write-Host "$(Get-Date -Format s) could not write $inboxFile : $($_.Exception.Message)" }
             if ($written) {
+                $address = Get-Address $Dispatcher
+                if ($address -ne $Dispatcher) {
+                    & $notify -Session $address -Text ("$($pending.Count) new review answer(s) are in $inboxFile" +
+                        $(if ($unreached.Count) { "; relay needed for: $($unreached -join ', ')" } else { '' }) + '.')
+                }
                 Write-Host "$(Get-Date -Format s) $($pending.Count) answer(s) to $Dispatcher : written to the inbox file (relay for: $($unreached -join ', '))"
                 $cursor = $fetched
                 Set-Content -Path $cursorFile -Value $cursor
