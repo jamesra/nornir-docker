@@ -451,3 +451,31 @@ def test_pyre_stos_url_with_relative_lines(server):
     bad = {**q, "pyre": {"stos": {"url": f"{base}/blobs/{s.put_blob(stos_text([r'C:\x.png'] * 4).encode(), 'application/x-stos')}"}}}
     with pytest.raises(Invalid, match="not under the .stos URL"):
         s.submit([bad])
+
+
+def prune_question(store: Store) -> dict:
+    b = blob(store)
+    tiles = [{"id": str(i), "x": (i % 3) * 900, "y": (i // 3) * 900, "w": 1000, "h": 1000, "score": float(i * 100), "image": "t"}
+             for i in range(6)]
+    return {**choose(project="rc2-11"), "type": "prune", "subject": {"volume": "RC2", "sections": [1666]},
+            "images": {"t": {"blob": b}},
+            "payload": {"tiles": tiles, "threshold": 250,
+                        "presets": [{"value": "legacy", "label": "2022 prune", "kept": ["0", "1", "2"]},
+                                    {"value": "thr400", "label": "Thr400", "kept": ["4", "5"], "threshold": 400}]}}
+
+
+def test_prune_type(store):
+    [qid] = store.submit([prune_question(store)])
+    n = qid_int(qid)
+    with pytest.raises(Invalid):
+        store.answer(n, {"answer": "kept"})
+    store.answer(n, {"answer": "kept", "data": {"kept": ["3", "4", "5", "0"], "threshold": 250, "preset": None, "toggled": ["0"]}})
+    assert store.question(n)["latest"]["data"]["toggled"] == ["0"]
+    bad = prune_question(store)
+    bad["payload"]["tiles"][0]["image"] = "missing"
+    with pytest.raises(Invalid, match="image"):
+        store.submit([bad])
+    bad = prune_question(store)
+    del bad["payload"]["tiles"][0]["w"]
+    with pytest.raises(Invalid):
+        store.submit([bad])
