@@ -59,10 +59,23 @@ export async function view(q, ctx) {
   const stage = el("div", { class: "stage" });
   const world = el("div", { class: "world" });
   const focusBox = p.focus ? el("div", { class: "focus", title: p.focus.label || "" }) : null;
+  // Removed pieces (James, 2026-12-02, q000552: "a way to remove unplaceable/damaged tiles entirely ... a red x
+  // over the tile"): toggled per piece, drawn with a red X, saved in the answer's `removed`.
+  const removed = new Set(prev && prev.removed ? prev.removed : []);
+  const SVG = "http://www.w3.org/2000/svg";
   for (const pc of pieces) {
     pc.el = el("img", { class: pc.fixed ? "fixed" : "piece", src: pc.img.src, alt: pc.label, draggable: "false", "data-piece": pc.label });
     pc.cur = pc.img;
-    world.append(pc.el);
+    pc.x = document.createElementNS(SVG, "svg");
+    pc.x.setAttribute("class", "removed-x");
+    pc.x.setAttribute("viewBox", "0 0 100 100");
+    pc.x.setAttribute("preserveAspectRatio", "none");
+    for (const [a, b, c, d] of [[4, 4, 96, 96], [96, 4, 4, 96]]) {
+      const line = document.createElementNS(SVG, "line");
+      Object.entries({ x1: a, y1: b, x2: c, y2: d }).forEach(([k, v]) => line.setAttribute(k, v));
+      pc.x.append(line);
+    }
+    world.append(pc.el, pc.x);
   }
   if (focusBox) world.append(focusBox);
   stage.append(world);
@@ -87,7 +100,9 @@ export async function view(q, ctx) {
     world.style.height = (y1 - y0) * z + "px";
     for (const pc of pieces) {
       const [py, px] = pos.get(pc.label);
-      Object.assign(pc.el.style, { left: (px - x0) * z + "px", top: (py - y0) * z + "px", width: pc.w * z + "px", height: pc.h * z + "px" });
+      const box = { left: (px - x0) * z + "px", top: (py - y0) * z + "px", width: pc.w * z + "px", height: pc.h * z + "px" };
+      Object.assign(pc.el.style, box);
+      Object.assign(pc.x.style, box, { display: removed.has(pc.label) ? "block" : "none" });
       // Swap in the finer image once the piece is drawn larger than the normal image's own pixels.
       if (pc.hires && !pc.hiresState && pc.w * z * dpr() > pc.img.naturalWidth * 0.75) {
         pc.hiresState = "loading";
@@ -100,10 +115,12 @@ export async function view(q, ctx) {
         width: 2 * r * z + "px", height: 2 * r * z + "px" });
     }
     const moved = movedLabels();
-    readout.textContent = selected
+    readout.textContent = (selected
       ? `${selected} at y ${Math.round(pos.get(selected)[0])}, x ${Math.round(pos.get(selected)[1])} full-res px` +
         (moved.length ? ` · moved: ${moved.join(", ")}` : "")
-      : "all pieces are fixed";
+      : "all pieces are fixed") + (removed.size ? ` · removed: ${[...removed].join(", ")}` : "");
+    removeBtn.classList.toggle("toggled", !!selected && removed.has(selected));
+    removeBtn.textContent = selected && removed.has(selected) ? "Keep selected" : "Remove selected";
   }
   function movedLabels() {
     const b = base();
@@ -209,7 +226,10 @@ export async function view(q, ctx) {
   const colourBtn = el("button", { type: "button", class: "toggled", text: "Colour overlay",
     title: "Selected piece green, the others magenta: matching detail turns grey, offsets show coloured fringes" });
   colourBtn.addEventListener("click", () => { colour = !colour; colourBtn.classList.toggle("toggled", colour); paint(); });
-  const hide = el("button", { type: "button", text: "Hold: hide selected" });
+  const removeBtn = el("button", { type: "button", class: "danger", text: "Remove selected",
+    title: "Leave the selected piece's tiles out of the mosaic (damaged or unplaceable); press again to keep it",
+    onclick: () => { if (!selected) return; removed.has(selected) ? removed.delete(selected) : removed.add(selected); layout(); } });
+  const hide = el("button", { type: "button", text: "Hold: hide selected", title: "Hides the selected piece only while held, to see what is under it; it removes nothing" });
   const show = vis => { if (selected) byLabel.get(selected).el.style.visibility = vis ? "visible" : "hidden"; };
   hide.addEventListener("pointerdown", () => show(false));
   ["pointerup", "pointerleave", "pointercancel"].forEach(ev => hide.addEventListener(ev, () => show(true)));
@@ -231,7 +251,7 @@ export async function view(q, ctx) {
     el("h3", { text: "Move the fragments until the tissue lines up (selected green, others magenta)" }), stage,
     el("div", { class: "bar" }, readout), lookBar(el, () => [world]),
     el("div", { class: "bar pieces" }, el("span", { class: "muted", text: "Piece:" }), pieceButtons),
-    el("div", { class: "bar" }, colourBtn, hide,
+    el("div", { class: "bar" }, colourBtn, hide, removeBtn,
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
       el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn, startFrom, resetBtn, nudgePad),
@@ -240,13 +260,13 @@ export async function view(q, ctx) {
         onclick: () => {
           const all = {};
           pos.forEach((o, k) => { all[k] = round(o); });
-          return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2) });
+          return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed] });
         } }),
       el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure…", title: "Saves where the pieces are now too, so the agent (or your note) can refer to it",
         onclick: () => {
           const all = {};
           pos.forEach((o, k) => { all[k] = round(o); });
-          return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2) });
+          return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed] });
         } })));
   // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
   const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");
