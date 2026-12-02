@@ -205,7 +205,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save placement",
         onclick: () => ctx.answer("placed", { transform: transform(), precision: precision() }) }),
       el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap") }),
-      el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", onclick: () => ctx.answer("unsure") })));
+      el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", onclick: () => ctx.answer("unsure") })),
+    notAlignedBar(q, ctx));
   // Full screen: the placement box fills the screen (CSS .placement:fullscreen) and refits; falls back to a
   // fixed overlay where the Fullscreen API is missing (iPhone Safari).
   const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");
@@ -219,6 +220,35 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   document.addEventListener("fullscreenchange", refit);
   requestAnimationFrame(fit);
   return box;
+}
+
+// James (2026-12-02, q000414): when A or B is itself a mosaic of several tiles, he can say its tiles are not aligned
+// with each other. The owner then fixes that layout first and retries the automatic placement before asking again.
+// Both buttons can be pressed: the second adds its side to the first (data.frames).
+function tileCount(q, side) {
+  const t = q.payload[side].tiles;
+  if (Array.isArray(t)) return t.length;
+  if (typeof t === "number") return t;
+  if (side === "a") return Infinity;  // A is the main body around B unless the payload says otherwise
+  return (q.subject.items || []).filter(x => /^tile /.test(x)).length;
+}
+
+function notAlignedBar(q, ctx) {
+  const { el } = ctx;
+  const sides = [["a", "Magenta mosaic not aligned"], ["b", "Green mosaic not aligned"]].filter(([s]) => tileCount(q, s) > 1);
+  if (!sides.length) return null;
+  let marked = ctx.latest && ctx.latest.answer === "not aligned" ? ctx.latest.data.frames.slice() : [];
+  const buttons = sides.map(([side, label]) => el("button", {
+    type: "button", "data-choice": "not aligned", "data-frame": side, class: marked.includes(side) ? "chosen" : null,
+    title: "Its own tiles don't line up with each other: fix that mosaic first, then retry the placement", text: label,
+    onclick: async () => {
+      const frames = [...new Set([...marked, side])].sort();
+      await ctx.answer("not aligned", { frames });
+      marked = frames;
+      buttons.forEach(b => b.classList.toggle("chosen", marked.includes(b.dataset.frame)));
+    },
+  }));
+  return el("div", { class: "bar" }, buttons);
 }
 
 // ---- versions: flicker and one view per version ----------------------------------------------------------------

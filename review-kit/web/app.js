@@ -197,6 +197,7 @@ function describeAnswer(a) {
     const t = a.data.transform;
     text += ` (dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${(+t.rotate).toFixed(2)}°` : ""})`;
   }
+  if (a.data && a.data.frames) text += ` (${a.data.frames.map(f => (f === "a" ? "magenta" : "green")).join(" and ")})`;
   if (a.data && a.data.stos) text += ` (.stos from ${a.data.via === "drop" ? "a dropped file" : "Pyre"})`;
   if (a.data && a.data.point) text += ` at y ${Math.round(a.data.point[0])}, x ${Math.round(a.data.point[1])} in ${a.data.frame}`;
   return `${text} · ${a.at}${a.note ? " · note: " + a.note : ""}`;

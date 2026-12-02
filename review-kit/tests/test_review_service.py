@@ -519,3 +519,17 @@ def test_layout_merge_type(store):
     bad["payload"]["pieces"][1]["image"] = "missing"
     with pytest.raises(Invalid, match="image"):
         store.submit([bad])
+
+
+def test_image_overlap_not_aligned(store):
+    """James, 2026-12-02 (q000414): say which side's own mosaic is not aligned."""
+    b = blob(store)
+    q = {**choose(project="rc2-11"), "type": "image_overlap", "subject": {"volume": "RC2", "sections": [147]},
+         "images": {"a": {"blob": b}, "b": {"blob": b}},
+         "payload": {"a": {"image": "a", "ds": 8, "tiles": 40}, "b": {"image": "b", "ds": 8, "tiles": [1120, 1121]}}}
+    [qid] = store.submit([q])
+    n = qid_int(qid)
+    with pytest.raises(Invalid):
+        store.answer(n, {"answer": "not aligned", "data": {"frames": ["c"]}})
+    store.answer(n, {"answer": "not aligned", "data": {"frames": ["a", "b"]}})
+    assert store.question(n)["latest"]["data"]["frames"] == ["a", "b"]

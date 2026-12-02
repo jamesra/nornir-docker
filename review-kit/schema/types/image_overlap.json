@@ -21,6 +21,7 @@
     "definitions": {
       "frame": {"type": "object", "required": ["image", "ds"],
                 "properties": {"image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}, "label": {"type": "string"},
+                               "tiles": {"type": ["integer", "array"]},
                                "hires": {"type": "object", "required": ["image", "ds"],
                                          "properties": {"image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}}}}},
       "transform": {"type": "object", "required": ["translate"],
@@ -29,6 +30,7 @@
     }
   },
   "placement_is_approximate": "James (2026-12-01): a placed transform is approximate. The agent may nudge it to the best-scoring placement within a few pixels of his view (data.precision = full-res px per screen px when he saved; search about 3 x precision; review_kit/nudge_placement.py) and should report the nudge.",
+  "not_aligned": "James (2026-12-02, q000414): when A (magenta) or B (green) holds more than one tile, he can answer that its own tiles are not aligned with each other (data.frames: a, b or both). That queues the owner to fix that mosaic's layout first (re-translate / refine those tiles), then retry the automatic placement, and ask him again only if that fails. A frame's tiles (a count or a list of tile ids) say how many tiles it holds; without it A is taken as several tiles and B as the subject's tile items.",
   "transform_convention": "B's image placed in A's image frame, full-res px [dy, dx]: B is rotated by rotate degrees (counter-clockwise on screen) about B's centre, then its unrotated origin sits at translate.",
   "answers": [
     {"value": "placed", "label": "Save placement",
@@ -40,6 +42,9 @@
      "data": {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}}}},
     {"value": "all wrong", "label": "All versions wrong"},
     {"value": "no overlap", "label": "No overlap"},
+    {"value": "not aligned", "label": "Mosaic not aligned",
+     "data": {"type": "object", "required": ["frames"],
+              "properties": {"frames": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"enum": ["a", "b"]}}}}},
     {"value": "unsure", "label": "Unsure", "requires_note": true}
   ]
 }
