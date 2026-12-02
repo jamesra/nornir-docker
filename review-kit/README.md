@@ -98,7 +98,7 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
 |---|---|---|
 | `choose_one` | pick one option, or yes/no (the default options); refused without images when the subject has `items` or a mosaic transform | the option values, `other` (needs a note) |
 | `image_overlap` | place image B on A; `allow: ["translate", "rotate"]`; `versions` to judge | `placed` {transform}, `version` {label}, `all wrong`, `no overlap`, `unsure` |
-| `approve_images` | flicker, side by side or single, with shared pan and zoom; `metrics`; `choices`; `place` | `approve`, `reject`, `needs work` (note), choices, `closeup` {point, frame, radius} (keeps the question open); with `choices` (tile candidates) also `mismerge` {marks: [{point, frame}]}, `more` (keeps it open), `none fits`, and `placed` {transform, precision} when `place` {a, b} is given |
+| `approve_images` | flicker, side by side or single, with shared pan and zoom; `metrics`; `choices`; `place` | `approve`, `reject`, `needs work` (note), choices, `closeup` {point, frame, radius} (keeps the question open); with `choices` (tile candidates) also `mismerge` {marks: [{point, frame}]}, `more` (keeps it open), `none fits`, and `placed` {transform, precision} when `place` {a, b} is given; with `seams` [{label, point, frame?, a, b, start?}] (point = the seam's middle, full-res [y, x] in the frames), each marked seam opens a placement of its two tiles and `mismerge` also carries `placements` [{seam, answer: placed / no overlap / unsure, transform?, precision?}] |
 | `task` | hand work with instructions, links and an item checklist | `progress` {items} (keeps it open), `done` {items} |
 
 - **Transforms** (`image_overlap`):

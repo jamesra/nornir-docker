@@ -161,8 +161,42 @@ export async function view(q, ctx) {
     { value: "approve", label: "Approve" }, { value: "reject", label: "Reject" }, { value: "needs work", label: "Needs work…" }]
     .filter(c => !candidates || !["approve", "reject"].includes(c.value));
   const chosen = ctx.latest && ctx.latest.answer;
+
+  // Mis-merge (James, 2026-12-02, item 101): when the question lists its seams, each marked seam opens a placement
+  // of its two tiles in turn; the answer carries the marks and his placements, from which the agent re-translates.
+  function seamFor(m) {
+    let best = null, bestD = Infinity;
+    for (const s of p.seams || []) {
+      if (s.frame && s.frame !== m.frame) continue;
+      const d = Math.hypot(s.point[0] - m.point[0], s.point[1] - m.point[1]);
+      if (d < bestD) { best = s; bestD = d; }
+    }
+    return best;
+  }
+  async function mismerge() {
+    const seams = [...new Set(marks.map(seamFor).filter(Boolean))];
+    if (!seams.length) return ctx.answer("mismerge", { marks: marks.slice() });
+    const overlap = await import("./image_overlap.js");
+    const placements = [];
+    for (const [i, s] of seams.entries()) {
+      const result = await new Promise(resolve => {
+        const seamCtx = { ...ctx, latest: null, answer: async (value, data) => { resolve({ value, data }); return { status: "open" }; } };
+        overlap.view({ ...q, payload: { allow: ["translate"], a: s.a, b: s.b, ...(s.start ? { start: s.start } : {}) } }, seamCtx)
+          .then(v => {
+            placeBox.replaceChildren(el("h3", { text: `Place the tiles of seam ${s.label} (${i + 1} of ${seams.length})` }), v);
+            placeBox.scrollIntoView({ behavior: "smooth" });
+          });
+      });
+      placements.push({ seam: s.label, answer: result.value, ...(result.data || {}) });
+    }
+    placeBox.replaceChildren(el("p", { class: "meta", text: `${placements.length} seams placed; saving…` }));
+    const r = await ctx.answer("mismerge", { marks: marks.slice(), placements });
+    placeBox.replaceChildren();
+    return r;
+  }
+
   async function choose(value) {
-    if (value === "mismerge") return ctx.answer("mismerge", { marks: marks.slice() });
+    if (value === "mismerge") return mismerge();
     if (value === "none fits" && p.place) {
       const overlap = await import("./image_overlap.js");
       placeBox.replaceChildren(el("h3", { text: "Place the tile yourself" }),

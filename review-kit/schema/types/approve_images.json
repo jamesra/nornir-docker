@@ -1,7 +1,7 @@
 {
   "type": "approve_images",
   "title": "Approve a result",
-  "description": "Look at the result (flicker, side by side or one at a time; pinch or wheel to zoom, drag to pan; all views move together) and approve, reject or ask for more work. Tap Close-up, then a spot, to ask the agent for a closer view there; the question stays open and the close-up appears under it. For where a tile goes: \"Mis-merge\" when it fits partly in each place (tap the wrong seams first), \"Show more candidates\" when these aren't enough, \"None fits: place it myself\" to drag it into place.",
+  "description": "Look at the result (flicker, side by side or one at a time; pinch or wheel to zoom, drag to pan; all views move together) and approve, reject or ask for more work. Tap Close-up, then a spot, to ask the agent for a closer view there; the question stays open and the close-up appears under it. For where a tile goes: \"Mis-merge\" when it fits partly in each place (tap the wrong seams first; when the question knows its seams, you then place the two tiles of each marked seam yourself), \"Show more candidates\" when these aren't enough, \"None fits: place it myself\" to drag it into place.",
   "default_payload": {},
   "payload": {
     "type": "object",
@@ -18,6 +18,19 @@
       "place": {"type": "object", "required": ["a", "b"],
                 "properties": {"a": {"$ref": "#/definitions/frame"}, "b": {"$ref": "#/definitions/frame"},
                                "start": {"type": "object"}, "allow": {"type": "array", "items": {"enum": ["translate", "rotate"]}}}},
+      "seams": {
+        "type": "array", "maxItems": 200,
+        "items": {
+          "type": "object", "required": ["label", "point", "a", "b"],
+          "properties": {
+            "label": {"type": "string", "maxLength": 100},
+            "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+            "frame": {"type": "string"},
+            "a": {"$ref": "#/definitions/frame"}, "b": {"$ref": "#/definitions/frame"},
+            "start": {"type": "object"}
+          }
+        }
+      },
       "choices": {
         "type": "array", "maxItems": 12,
         "items": {
@@ -49,7 +62,11 @@
     {"value": "mismerge", "label": "Mis-merge: partly right in each",
      "data": {"type": "object", "properties": {"marks": {"type": "array", "maxItems": 50, "items": {
        "type": "object", "required": ["point", "frame"], "properties": {
-         "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "frame": {"type": "string"}}}}}}},
+         "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "frame": {"type": "string"}}}},
+       "placements": {"type": "array", "maxItems": 50, "items": {
+         "type": "object", "required": ["seam", "answer"], "properties": {
+           "seam": {"type": "string"}, "answer": {"enum": ["placed", "no overlap", "unsure"]},
+           "transform": {"type": "object"}, "precision": {"type": "number", "minimum": 0}}}}}}},
     {"value": "more", "label": "Show more candidates", "keeps_open": true},
     {"value": "none fits", "label": "None fits"},
     {"value": "placed", "label": "Placed it myself",
