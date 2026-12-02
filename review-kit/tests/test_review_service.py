@@ -489,3 +489,33 @@ def test_pyre_refuses_blob_images(store):
     q = {**pyre_question(store), "pyre": {"stos": {"blob": stos}}}
     with pytest.raises(Invalid, match="not uploaded blobs"):
         store.submit([q])
+
+
+def layout_merge_question(store: Store) -> dict:
+    b = blob(store)
+    pieces = [{"label": "body", "image": "p", "ds": 16, "start": [0, 0], "fixed": True},
+              {"label": "frag_869", "image": "p", "ds": 16, "start": [100, 2000], "tiles": ["869", 870]}]
+    return {**choose(project="rc2-11"), "type": "layout_merge", "subject": {"volume": "RC2", "sections": [825]},
+            "images": {"p": {"blob": b}},
+            "payload": {"pieces": pieces, "focus": {"point": [500, 2500]},
+                        "versions": [{"label": "installed", "offsets": {}},
+                                     {"label": "first repair", "offsets": {"frag_869": [140, 1960]}}]}}
+
+
+def test_layout_merge_type(store):
+    """James, 2026-12-02: fix the merge of the tiles underneath instead of choosing a tile's place."""
+    [qid] = store.submit([layout_merge_question(store)])
+    n = qid_int(qid)
+    with pytest.raises(Invalid):
+        store.answer(n, {"answer": "placed", "data": {"moved": ["frag_869"]}})
+    store.answer(n, {"answer": "placed", "data": {"pieces": {"body": [0, 0], "frag_869": [120, 1980]},
+                                                  "moved": ["frag_869"], "from": "first repair", "precision": 4.0}})
+    assert store.question(n)["latest"]["data"]["pieces"]["frag_869"] == [120, 1980]
+    bad = layout_merge_question(store)
+    bad["payload"]["pieces"] = bad["payload"]["pieces"][:1]
+    with pytest.raises(Invalid):
+        store.submit([bad])
+    bad = layout_merge_question(store)
+    bad["payload"]["pieces"][1]["image"] = "missing"
+    with pytest.raises(Invalid, match="image"):
+        store.submit([bad])

@@ -1,0 +1,298 @@
+// layout_merge: move the layout's rigid fragments (pieces) relative to each other (James, 2026-12-02: when a tile fits
+// partly in each candidate place, the merge of the tiles underneath is wrong; fix that instead of choosing a place).
+// All pieces share one frame (schema/types/layout_merge.json): full-res px [y, x]; a piece's image origin sits at its
+// start, or at a version's offset. The selected piece is green, the others magenta, added together: where they match
+// the overlap is grey, any offset shows as magenta and green fringes (the image_overlap convention).
+const MAGENTA = "#ff00ff", GREEN = "#00ff00";
+const tintCache = new Map();
+
+// Object URL of img multiplied by colour, keeping its transparency (a piece is transparent outside its tiles).
+function tintUrl(img, colour) {
+  const key = img.src + "|" + colour;
+  if (!tintCache.has(key)) {
+    tintCache.set(key, new Promise(resolve => {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      g.globalCompositeOperation = "multiply";
+      g.fillStyle = colour; g.fillRect(0, 0, c.width, c.height);
+      g.globalCompositeOperation = "destination-in";
+      g.drawImage(img, 0, 0);
+      // A linked image from another host taints the canvas (no read-back): show it untinted then.
+      try { c.toBlob(b => resolve(b ? URL.createObjectURL(b) : img.src), "image/png"); } catch { resolve(img.src); }
+    }));
+  }
+  return tintCache.get(key);
+}
+
+const round = p => p.map(Math.round);
+
+export async function view(q, ctx) {
+  const { el } = ctx;
+  const p = q.payload;
+  const versions = p.versions || [];
+  const imgs = await Promise.all(p.pieces.map(pc => ctx.loadImage(ctx.imageUrl(pc.image))));
+  const pieces = p.pieces.map((pc, i) => ({ ...pc, img: imgs[i], h: imgs[i].naturalHeight * pc.ds, w: imgs[i].naturalWidth * pc.ds,
+    hiresState: null }));
+  const byLabel = new Map(pieces.map(pc => [pc.label, pc]));
+  const startOf = (pc, v) => ((v && v.offsets[pc.label]) || pc.start).slice();
+  const prev = ctx.latest && ctx.latest.answer === "placed" ? ctx.latest.data : null;
+  let from = prev ? prev.from || null : null;
+  const pos = new Map(pieces.map(pc => [pc.label, prev && prev.pieces[pc.label] ? prev.pieces[pc.label].slice() : startOf(pc)]));
+  const base = () => new Map(pieces.map(pc => [pc.label, startOf(pc, versions.find(v => v.label === from))]));
+
+  // World bounds: every piece at the start, at every version and where the saved answer put it, plus a margin.
+  let y0 = Infinity, x0 = Infinity, y1 = -Infinity, x1 = -Infinity;
+  const grow = (pc, o) => { y0 = Math.min(y0, o[0]); x0 = Math.min(x0, o[1]); y1 = Math.max(y1, o[0] + pc.h); x1 = Math.max(x1, o[1] + pc.w); };
+  for (const pc of pieces) { grow(pc, pc.start); versions.forEach(v => grow(pc, startOf(pc, v))); grow(pc, pos.get(pc.label)); }
+  const margin = 0.5 * Math.max(...pieces.map(pc => Math.max(pc.h, pc.w)));
+  y0 -= margin; x0 -= margin; y1 += margin; x1 += margin;
+
+  const out = el("div");
+  if (versions.length) out.append(versionsView(q, ctx, pieces, versions, { y0, x0, y1, x1 }));
+
+  const movable = pieces.filter(pc => !pc.fixed);
+  let selected = movable.length ? movable[0].label : null;
+  let colour = true, z = 0;
+  const stage = el("div", { class: "stage" });
+  const world = el("div", { class: "world" });
+  const focusBox = p.focus ? el("div", { class: "focus", title: p.focus.label || "" }) : null;
+  for (const pc of pieces) {
+    pc.el = el("img", { class: pc.fixed ? "fixed" : "piece", src: pc.img.src, alt: pc.label, draggable: "false", "data-piece": pc.label });
+    pc.cur = pc.img;
+    world.append(pc.el);
+  }
+  if (focusBox) world.append(focusBox);
+  stage.append(world);
+  const readout = el("span", { class: "readout" });
+
+  async function paint() {
+    const want = colour;
+    const srcs = await Promise.all(pieces.map(pc => (colour ? tintUrl(pc.cur, pc.label === selected ? GREEN : MAGENTA) : Promise.resolve(pc.cur.src))));
+    if (want !== colour) return;
+    pieces.forEach((pc, i) => {
+      pc.el.src = srcs[i];
+      pc.el.style.mixBlendMode = colour ? "screen" : "";
+      pc.el.classList.toggle("sel", pc.label === selected);
+      // The selected piece on top so it can always be grabbed.
+      pc.el.style.zIndex = pc.label === selected ? "2" : "1";
+    });
+    pieceButtons.forEach(b => b.classList.toggle("toggled", b.dataset.piece === selected));
+  }
+  const dpr = () => window.devicePixelRatio || 1;
+  function layout() {
+    world.style.width = (x1 - x0) * z + "px";
+    world.style.height = (y1 - y0) * z + "px";
+    for (const pc of pieces) {
+      const [py, px] = pos.get(pc.label);
+      Object.assign(pc.el.style, { left: (px - x0) * z + "px", top: (py - y0) * z + "px", width: pc.w * z + "px", height: pc.h * z + "px" });
+      // Swap in the finer image once the piece is drawn larger than the normal image's own pixels.
+      if (pc.hires && !pc.hiresState && pc.w * z * dpr() > pc.img.naturalWidth * 0.75) {
+        pc.hiresState = "loading";
+        ctx.loadImage(ctx.imageUrl(pc.hires.image)).then(h => { pc.cur = h; pc.hiresState = "yes"; paint(); }).catch(() => { pc.hiresState = "none"; });
+      }
+    }
+    if (focusBox) {
+      const r = 300;  // a ring of ~half a ds16 tile around the point, in full-res px
+      Object.assign(focusBox.style, { left: (p.focus.point[1] - r - x0) * z + "px", top: (p.focus.point[0] - r - y0) * z + "px",
+        width: 2 * r * z + "px", height: 2 * r * z + "px" });
+    }
+    const moved = movedLabels();
+    readout.textContent = selected
+      ? `${selected} at y ${Math.round(pos.get(selected)[0])}, x ${Math.round(pos.get(selected)[1])} full-res px` +
+        (moved.length ? ` · moved: ${moved.join(", ")}` : "")
+      : "all pieces are fixed";
+  }
+  function movedLabels() {
+    const b = base();
+    return pieces.filter(pc => round(pos.get(pc.label)).join() !== round(b.get(pc.label)).join()).map(pc => pc.label);
+  }
+  function centreOn(fy, fx) {
+    stage.scrollLeft = (fx - x0) * z - stage.clientWidth / 2;
+    stage.scrollTop = (fy - y0) * z - stage.clientHeight / 2;
+  }
+  // Fit every piece at its current place on the stage.
+  function fit() {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const pc of pieces) { const [py, px] = pos.get(pc.label); a = Math.min(a, py); b = Math.min(b, px); c = Math.max(c, py + pc.h); d = Math.max(d, px + pc.w); }
+    z = 0.95 * Math.min((stage.clientWidth || 600) / (d - b), (stage.clientHeight || 400) / (c - a));
+    layout(); centreOn((a + c) / 2, (b + d) / 2);
+  }
+  function setZoom(nz) {
+    const cx = (stage.scrollLeft + stage.clientWidth / 2) / z + x0, cy = (stage.scrollTop + stage.clientHeight / 2) / z + y0;
+    z = nz; layout(); centreOn(cy, cx);
+  }
+  function select(label) { selected = label; paint(); layout(); }
+
+  // Drag: a press on the selected piece's box drags it; a press elsewhere selects the smallest movable piece whose
+  // box holds the point (pieces overlap, so the topmost image is not always the one meant) and drags that.
+  let drag = null;
+  function worldPoint(e) {
+    const r = world.getBoundingClientRect();
+    return [(e.clientY - r.top) / z + y0, (e.clientX - r.left) / z + x0];
+  }
+  const holds = (pc, [wy, wx]) => { const [py, px] = pos.get(pc.label); return wy >= py && wy <= py + pc.h && wx >= px && wx <= px + pc.w; };
+  for (const pc of pieces) {
+    pc.el.addEventListener("pointerdown", e => {
+      const pt = worldPoint(e);
+      let target = selected && holds(byLabel.get(selected), pt) ? selected : null;
+      if (!target) {
+        const hits = movable.filter(m => holds(m, pt)).sort((a, b) => a.w * a.h - b.w * b.h);
+        if (!hits.length) return;  // only fixed pieces here: let the stage pan
+        target = hits[0].label;
+        if (target !== selected) select(target);
+      }
+      e.preventDefault();
+      pc.el.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: pos.get(target).slice(), label: target, el: pc.el };
+    });
+    pc.el.addEventListener("pointermove", e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      pos.set(drag.label, [drag.at[0] + (e.clientY - drag.y) / z, drag.at[1] + (e.clientX - drag.x) / z]);
+      layout();
+    });
+    const end = e => { if (drag && e.pointerId === drag.id) drag = null; };
+    pc.el.addEventListener("pointerup", end);
+    pc.el.addEventListener("pointercancel", end);
+  }
+  function nudge(dy, dx) {
+    if (!selected) return;
+    const step = Math.max(1, Math.round(2 / z)), o = pos.get(selected);
+    pos.set(selected, [o[0] + dy * step, o[1] + dx * step]); layout();
+  }
+  stage.tabIndex = 0;
+  stage.addEventListener("keydown", e => {
+    const k = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    if (k) { e.preventDefault(); nudge(k[0] * (e.shiftKey ? 10 : 1), k[1] * (e.shiftKey ? 10 : 1)); }
+  });
+
+  const pieceButtons = pieces.map(pc => el("button", {
+    type: "button", "data-piece": pc.label, disabled: pc.fixed ? "" : null,
+    text: pc.label + (pc.tiles ? ` (${pc.tiles.length} tile${pc.tiles.length === 1 ? "" : "s"})` : "") + (pc.fixed ? ", fixed" : ""),
+    onclick: () => select(pc.label),
+  }));
+  const colourBtn = el("button", { type: "button", class: "toggled", text: "Colour overlay",
+    title: "Selected piece green, the others magenta: matching detail turns grey, offsets show coloured fringes" });
+  colourBtn.addEventListener("click", () => { colour = !colour; colourBtn.classList.toggle("toggled", colour); paint(); });
+  const hide = el("button", { type: "button", text: "Hold: hide selected" });
+  const show = vis => { if (selected) byLabel.get(selected).el.style.visibility = vis ? "visible" : "hidden"; };
+  hide.addEventListener("pointerdown", () => show(false));
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => hide.addEventListener(ev, () => show(true)));
+  const nudgePad = el("div", { class: "nudge" },
+    el("span"), el("button", { type: "button", text: "↑", onclick: () => nudge(-1, 0) }), el("span"),
+    el("button", { type: "button", text: "←", onclick: () => nudge(0, -1) }), el("span"),
+    el("button", { type: "button", text: "→", onclick: () => nudge(0, 1) }),
+    el("span"), el("button", { type: "button", text: "↓", onclick: () => nudge(1, 0) }), el("span"));
+  const startFrom = versions.length ? el("select", {}, el("option", { value: "", text: "Start from: question start" }),
+    versions.map(v => el("option", { value: v.label, text: `Start from: ${v.label}` }))) : null;
+  if (startFrom) {
+    startFrom.value = from || "";
+    startFrom.addEventListener("change", () => { from = startFrom.value || null; base().forEach((o, k) => pos.set(k, o)); layout(); });
+  }
+  const resetBtn = el("button", { type: "button", text: "Reset", onclick: () => { base().forEach((o, k) => pos.set(k, o)); layout(); } });
+  const chosen = ctx.latest && ctx.latest.answer;
+  const fullBtn = el("button", { type: "button", text: "Full screen" });
+  const box = el("div", { class: "placement" },
+    el("h3", { text: "Move the fragments until the tissue lines up (selected green, others magenta)" }), stage,
+    el("div", { class: "bar" }, readout),
+    el("div", { class: "bar pieces" }, el("span", { class: "muted", text: "Piece:" }), pieceButtons),
+    el("div", { class: "bar" }, colourBtn, hide,
+      el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
+      el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
+      el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn, startFrom, resetBtn, nudgePad),
+    el("div", { class: "bar" },
+      el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save layout",
+        onclick: () => {
+          const all = {};
+          pos.forEach((o, k) => { all[k] = round(o); });
+          return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2) });
+        } }),
+      el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure…", onclick: () => ctx.answer("unsure") })));
+  // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
+  const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");
+  const refit = () => requestAnimationFrame(() => { fullBtn.textContent = isFull() ? "Exit full screen" : "Full screen"; fit(); });
+  fullBtn.addEventListener("click", () => {
+    if (isFull()) {
+      if (document.fullscreenElement) document.exitFullscreen(); else { box.classList.remove("overlay"); refit(); }
+    } else if (box.requestFullscreen) box.requestFullscreen().catch(() => { box.classList.add("overlay"); refit(); });
+    else { box.classList.add("overlay"); refit(); }
+  });
+  document.addEventListener("fullscreenchange", refit);
+  paint();
+  requestAnimationFrame(fit);
+  out.append(box);
+  return out;
+}
+
+// ---- versions: flicker the whole layout between versions, or one view per version -------------------------------
+function drawLayout(canvas, pieces, offsets, reg, label, maxPx, focus) {
+  const k = (maxPx || 1000) / Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
+  canvas.width = Math.round((reg.x1 - reg.x0) * k);
+  canvas.height = Math.round((reg.y1 - reg.y0) * k);
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#000"; g.fillRect(0, 0, canvas.width, canvas.height);
+  for (const pc of pieces) {
+    const [py, px] = offsets(pc);
+    g.drawImage(pc.img, (px - reg.x0) * k, (py - reg.y0) * k, pc.w * k, pc.h * k);
+  }
+  if (focus) {
+    g.lineWidth = 3; g.strokeStyle = "#ffeb3b";
+    g.beginPath(); g.arc((focus.point[1] - reg.x0) * k, (focus.point[0] - reg.y0) * k, 300 * k, 0, 2 * Math.PI); g.stroke();
+  }
+  if (label) {
+    g.font = "bold 28px system-ui, sans-serif";
+    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(8, 8, g.measureText(label).width + 16, 40);
+    g.fillStyle = "#ffeb3b"; g.fillText(label, 16, 38);
+  }
+}
+
+function canvasPx(holder, n) {
+  const w = (holder.clientWidth || 1000) * (window.devicePixelRatio || 1) / (n && holder.clientWidth > 600 ? Math.min(n, 2) : 1);
+  return Math.max(1000, Math.min(2400, Math.round(w)));
+}
+
+function versionsView(q, ctx, pieces, versions, reg) {
+  const { el } = ctx;
+  const focus = q.payload.focus;
+  let show = "flicker", i = 0, timer = null, period = 700;
+  const at = v => pc => (v.offsets[pc.label] || pc.start);
+  const holder = el("div");
+  function build() {
+    clearInterval(timer); timer = null;
+    if (show === "flicker") {
+      const cv = el("canvas", { class: "view" });
+      const draw = () => drawLayout(cv, pieces, at(versions[i]), reg, versions[i].label, canvasPx(holder), focus);
+      draw();
+      if (versions.length > 1) timer = setInterval(() => { i = (i + 1) % versions.length; draw(); }, period);
+      holder.replaceChildren(cv);
+    } else {
+      holder.replaceChildren(el("div", { class: "pairs" }, versions.map(v => {
+        const cv = el("canvas", { class: "view" });
+        drawLayout(cv, pieces, at(v), reg, v.label, canvasPx(holder, versions.length), focus);
+        return el("figure", {}, cv, el("figcaption", { text: v.label }));
+      })));
+    }
+    showButtons.forEach(b => b.classList.toggle("toggled", b.dataset.show === show));
+  }
+  const showButtons = [["flicker", "Flicker"], ["pair", "One view per version"]].map(([s, label]) =>
+    el("button", { type: "button", "data-show": s, text: label, onclick: () => { show = s; build(); } }));
+  const speed = el("input", { type: "range", min: "150", max: "2000", step: "50", value: String(period) });
+  speed.addEventListener("input", () => { period = +speed.value; build(); });
+  const latest = ctx.latest;
+  const pick = versions.map(v => el("button", {
+    type: "button", "data-choice": "version", "data-label": v.label,
+    class: latest && latest.answer === "version" && latest.data.label === v.label ? "chosen" : null,
+    text: `${v.label} is right`, onclick: () => ctx.answer("version", { label: v.label }),
+  }));
+  const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
+    el("div", { class: "bar" }, showButtons, el("label", {}, "Frame time", speed)), holder, el("div", { class: "bar" }, pick));
+  build();
+  return box;
+}
+
+export function card(q, ctx) {
+  const p = q.payload, v = (p.versions || []).map(x => x.label);
+  const movable = p.pieces.filter(pc => !pc.fixed).length;
+  return ctx.el("div", { class: "muted", text: `Fix the merge: ${p.pieces.length} fragments (${movable} movable)${v.length ? `; versions ${v.join(", ")}` : ""}` });
+}
