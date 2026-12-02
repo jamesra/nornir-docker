@@ -479,3 +479,13 @@ def test_prune_type(store):
     del bad["payload"]["tiles"][0]["w"]
     with pytest.raises(Invalid):
         store.submit([bad])
+
+
+def test_pyre_refuses_blob_images(store):
+    """James, 2026-12-02: no blob images for manual stos registrations."""
+    b = blob(store)
+    urls = [f"http://192.168.0.6:8097/blobs/{b}/s2.png", *STOS_URLS[1:]]
+    stos = store.put_blob(stos_text(urls).encode(), "application/x-stos")
+    q = {**pyre_question(store), "pyre": {"stos": {"blob": stos}}}
+    with pytest.raises(Invalid, match="not uploaded blobs"):
+        store.submit([q])

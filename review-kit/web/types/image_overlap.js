@@ -21,6 +21,9 @@ function tintCanvas(img, colour) {
     g.drawImage(img, 0, 0);
     g.globalCompositeOperation = "multiply";
     g.fillStyle = colour; g.fillRect(0, 0, c.width, c.height);
+    // Keep the image's own transparency: a fragment of several tiles is transparent outside its tiles.
+    g.globalCompositeOperation = "destination-in";
+    g.drawImage(img, 0, 0);
     tintCache.set(key, { canvas: c, url: null });
   }
   return tintCache.get(key);

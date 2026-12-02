@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 from minischema import SchemaError, validate
 from stos_text import StosError, restore_urls, url_lines
@@ -339,6 +340,12 @@ class Store:
             urls = url_lines(self._pyre_stos_text(pyre), pyre["stos"].get("url"))
         except StosError as e:
             raise Invalid(f"pyre.stos: {e}") from e
+        # James, 2026-12-02: "Lets not use blob images for manual stos registrations." The images come from the
+        # volume's own web address, so the answer refers to the volume's files.
+        blobs = [u for u, _ in urls.values() if BLOB_URL_RE.search(urlsplit(u).path)]
+        if blobs:
+            raise Invalid(f"pyre.stos names images by review-kit blob ({blobs[0]}); use the volume's web address "
+                          "(about.xml or the identity server), not uploaded blobs")
         paths = pyre.get("paths")
         if paths is not None:
             missing = [u for u, _ in urls.values() if u not in paths]

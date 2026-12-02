@@ -76,6 +76,9 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
     that URL (a `.stos` served from its own folder, e.g. https://storage2.connectomes.pitt.edu/claude-transfer/...);
     submit checks that. Answers keep the lines as the question's `.stos` wrote them. For volume data, take the web
     address from the volume's about.xml or the identity server, never a drive or UNC path (James, 2026-12-02).
+    Images and masks come from the volume's own web address: review-kit blob URLs are refused (James, 2026-12-02:
+    "Lets not use blob images for manual stos registrations"). Pyre is for section pairs; a tile or rigid fragment
+    inside one mosaic is an `image_overlap`.
     `paths` maps each URL back to the asking session's own file; `review_client.py stos-answer` uses it. When given,
     it must cover every image and mask URL (relative lines as resolved against the `.stos` URL), else submit is
     refused; omit it when the answer's `.stos` is used next to the original (relative lines are kept as written).
@@ -84,9 +87,10 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
   - `POST /api/questions/<id>/stos` takes the raw `.stos` (Pyre, or a file dropped on the page: `?via=drop`). Each
     image and mask line is set back to the question's URL for that role; a line must be that URL or a path whose file
     name ends with the URL's file name, else 400. The answer is `registered` with `data` `{"stos", "via"}`.
-  - `review_client.py pyre-stos <local .stos>` uploads the images and masks as blobs (URL
-    `/blobs/<sha>.<ext>/<file name>`: the name keeps same-content files apart) and prints the `pyre` object; in a
-    submitted batch, `"pyre": {"file": "<local .stos>"}` does the same. The relay does not convert `{"file"}`:
+  - `review_client.py pyre-stos <local .stos>` names the images and masks by their web address (`Y:\Volumes` and
+    `/storage4` on http://rogue1.codepharm.net/, storage2 `Data\Volumes` on https://storage2.connectomes.pitt.edu/;
+    other paths are refused), uploads only the `.stos` text and prints the `pyre` object; in a submitted batch,
+    `"pyre": {"file": "<local .stos>"}` does the same. The relay does not convert `{"file"}`:
     relayed questions give a `.stos` URL (storage2 https) with URL images.
   - `review_client.py stos-answer <qid> <out .stos>` writes the answer with the local paths (relative to the output
     folder where possible), e.g. into the stos group's `Manual` folder.
