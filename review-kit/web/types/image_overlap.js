@@ -147,6 +147,19 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
     z = nz; layout(); centreOn(cy, cx);
   }
 
+  // Wheel (James, 2026-12-02): over an image it zooms about the cursor; anywhere else on the stage it scrolls the
+  // page, never the stage itself (pan the stage by its scrollbars or touch).
+  stage.addEventListener("wheel", e => {
+    e.preventDefault();
+    if (e.target.tagName !== "IMG") { window.scrollBy(0, e.deltaY); return; }
+    const r = stage.getBoundingClientRect();
+    const fx = (stage.scrollLeft + e.clientX - r.left) / z + x0, fy = (stage.scrollTop + e.clientY - r.top) / z + y0;
+    z *= Math.exp(-e.deltaY / 400);
+    layout();
+    stage.scrollLeft = (fx - x0) * z - (e.clientX - r.left);
+    stage.scrollTop = (fy - y0) * z - (e.clientY - r.top);
+  }, { passive: false });
+
   let drag = null;
   imB.addEventListener("pointerdown", e => { e.preventDefault(); imB.setPointerCapture(e.pointerId); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, off: off.slice() }; });
   imB.addEventListener("pointermove", e => {

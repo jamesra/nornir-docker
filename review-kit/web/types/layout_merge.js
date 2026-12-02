@@ -126,6 +126,20 @@ export async function view(q, ctx) {
   }
   function select(label) { selected = label; paint(); layout(); }
 
+  // Wheel (James, 2026-12-02): over an image it zooms about the cursor; anywhere else on the stage it scrolls the
+  // page, never the stage itself (pan the stage by its scrollbars or touch).
+  stage.addEventListener("wheel", e => {
+    e.preventDefault();
+    if (e.target.tagName !== "IMG") { window.scrollBy(0, e.deltaY); return; }
+    const r = stage.getBoundingClientRect();
+    const fx = (stage.scrollLeft + e.clientX - r.left) / z + x0, fy = (stage.scrollTop + e.clientY - r.top) / z + y0;
+    z *= Math.exp(-e.deltaY / 400);
+    layout();
+    stage.scrollLeft = (fx - x0) * z - (e.clientX - r.left);
+    stage.scrollTop = (fy - y0) * z - (e.clientY - r.top);
+  }, { passive: false });
+
+
   // Drag: a press on the selected piece's box drags it; a press elsewhere selects the smallest movable piece whose
   // box holds the point (pieces overlap, so the topmost image is not always the one meant) and drags that.
   let drag = null;
