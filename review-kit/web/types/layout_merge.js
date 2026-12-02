@@ -1,3 +1,4 @@
+import { lookBar } from "../look.js";
 // layout_merge: move the layout's rigid fragments (pieces) relative to each other (James, 2026-12-02: when a tile fits
 // partly in each candidate place, the merge of the tiles underneath is wrong; fix that instead of choosing a place).
 // All pieces share one frame (schema/types/layout_merge.json): full-res px [y, x]; a piece's image origin sits at its
@@ -195,7 +196,7 @@ export async function view(q, ctx) {
   const fullBtn = el("button", { type: "button", text: "Full screen" });
   const box = el("div", { class: "placement" },
     el("h3", { text: "Move the fragments until the tissue lines up (selected green, others magenta)" }), stage,
-    el("div", { class: "bar" }, readout),
+    el("div", { class: "bar" }, readout), lookBar(el, () => [world]),
     el("div", { class: "bar pieces" }, el("span", { class: "muted", text: "Piece:" }), pieceButtons),
     el("div", { class: "bar" }, colourBtn, hide,
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
@@ -291,7 +292,7 @@ function versionsView(q, ctx, pieces, versions, reg) {
     text: `${v.label} is right`, onclick: () => ctx.answer("version", { label: v.label }),
   }));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
-    el("div", { class: "bar" }, showButtons, el("label", {}, "Frame time", speed)), holder, el("div", { class: "bar" }, pick));
+    el("div", { class: "bar" }, showButtons, el("label", {}, "Frame time", speed)), lookBar(el, () => [holder]), holder, el("div", { class: "bar" }, pick));
   build();
   return box;
 }

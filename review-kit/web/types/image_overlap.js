@@ -1,3 +1,4 @@
+import { lookBar } from "../look.js";
 // image_overlap: drag image B (orange) onto image A (blue); rotation too when payload.allow has "rotate".
 // Versions (other placements to judge) show as flicker or one view per version, with "<label> is right" buttons.
 // Transform convention (schema/types/image_overlap.json): B's image in A's image frame, full-res px [dy, dx];
@@ -200,7 +201,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   const fullBtn = el("button", { type: "button", text: "Full screen" });
   const box = el("div", { class: "placement" },
     el("h3", { text: "Place B (orange frame, green) on A (blue frame, magenta)" }), stage,
-    el("div", { class: "bar" }, readout), rotBar,
+    el("div", { class: "bar" }, readout), rotBar, lookBar(el, () => [world]),
     el("div", { class: "bar" },
       colourBtn, el("label", {}, "B opacity", opacity), hide,
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
@@ -232,7 +233,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
 
 // James (2026-12-02, q000414): when A or B is itself a mosaic of several tiles, he can say its tiles are not aligned
 // with each other. The owner then fixes that layout first and retries the automatic placement before asking again.
-// Both buttons can be pressed: the second adds its side to the first (data.frames).
+// With two mosaics there is a third button, "Neither mosaic is aligned" (data.frames ["a", "b"]).
 function tileCount(q, side) {
   const t = q.payload[side].tiles;
   if (Array.isArray(t)) return t.length;
@@ -243,17 +244,18 @@ function tileCount(q, side) {
 
 function notAlignedBar(q, ctx) {
   const { el } = ctx;
-  const sides = [["a", "Magenta mosaic not aligned"], ["b", "Green mosaic not aligned"]].filter(([s]) => tileCount(q, s) > 1);
-  if (!sides.length) return null;
-  let marked = ctx.latest && ctx.latest.answer === "not aligned" ? ctx.latest.data.frames.slice() : [];
-  const buttons = sides.map(([side, label]) => el("button", {
-    type: "button", "data-choice": "not aligned", "data-frame": side, class: marked.includes(side) ? "chosen" : null,
+  const opts = [[["a"], "Magenta mosaic not aligned"], [["b"], "Green mosaic not aligned"]].filter(([[s]]) => tileCount(q, s) > 1);
+  if (!opts.length) return null;
+  // Both sides are mosaics: "Neither mosaic is aligned" (James, 2026-12-02).
+  if (opts.length === 2) opts.push([["a", "b"], "Neither mosaic is aligned"]);
+  let marked = ctx.latest && ctx.latest.answer === "not aligned" ? ctx.latest.data.frames.slice().sort().join() : "";
+  const buttons = opts.map(([frames, label]) => el("button", {
+    type: "button", "data-choice": "not aligned", "data-frames": frames.join(), class: marked === frames.join() ? "chosen" : null,
     title: "Its own tiles don't line up with each other: fix that mosaic first, then retry the placement", text: label,
     onclick: async () => {
-      const frames = [...new Set([...marked, side])].sort();
       await ctx.answer("not aligned", { frames });
-      marked = frames;
-      buttons.forEach(b => b.classList.toggle("chosen", marked.includes(b.dataset.frame)));
+      marked = frames.join();
+      buttons.forEach(b => b.classList.toggle("chosen", b.dataset.frames === marked));
     },
   }));
   return el("div", { class: "bar" }, buttons);
@@ -345,7 +347,7 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires) {
     text: "All versions wrong", onclick: () => ctx.answer("all wrong") }));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
     el("div", { class: "bar" }, showButtons, el("label", {}, "Draw", drawSel), el("label", {}, "Frame time", speed)),
-    holder, el("div", { class: "bar" }, pick));
+    lookBar(el, () => [holder]), holder, el("div", { class: "bar" }, pick));
   build();
   // Canvas px per full-res px vs the normal images' own resolution: load the finer images when they would show.
   requestAnimationFrame(() => {

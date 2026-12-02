@@ -1,3 +1,4 @@
+import { lookBar } from "../look.js";
 // approve_images: flicker / side by side / one at a time, all frames sharing one pan and zoom (drag, wheel, pinch).
 // A metrics table from payload.metrics. Close-up: press it, then tap a spot; the answer carries the full-res point
 // in that frame and the visible radius, and the question stays open until the agent's follow-up is answered.
@@ -212,7 +213,7 @@ export async function view(q, ctx) {
     onclick: () => choose(c.value),
   }, el("b", { text: c.label }), c.detail ? el("small", { text: c.detail }) : null)));
 
-  const out = el("div", {}, el("div", { class: "bar" }, modeButtons, frameButtons, flickerBar), holder,
+  const out = el("div", {}, el("div", { class: "bar" }, modeButtons, frameButtons, flickerBar), lookBar(el, () => [holder]), holder,
     el("div", { class: "bar" },
       el("button", { type: "button", text: "Zoom +", onclick: () => zoomAt(1.5, ...centre()) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => zoomAt(1 / 1.5, ...centre()) }),
