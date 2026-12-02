@@ -372,3 +372,59 @@ def test_relay_import_answers_and_errors(store, tmp_path):
         assert len(store.find(batch="b1")) == 1
     finally:
         httpd.shutdown()
+
+
+# ---- Pyre review mode ------------------------------------------------------------------------------------------
+STOS_URLS = ["http://h/v/s2.png", "http://h/v/s1.png", "http://h/v/m2.png", "http://h/v/m1.png"]
+
+
+def stos_text(paths: list[str]) -> str:
+    return "\n".join([paths[0], paths[1], "0", "0", "1 1 100 100", "1 1 100 100",
+                      "AffineTransform_double_2_2 vp 6 1 0 0 1 0 0 fp 2 50 50",
+                      "two_user_supplied_masks:", paths[2], paths[3]]) + "\n"
+
+
+def pyre_question(store: Store) -> dict:
+    stos = store.put_blob(stos_text(STOS_URLS).encode(), "application/x-stos")
+    return {**choose(project="rc2-11"), "type": "task", "payload": {"instructions": "Register 1-2 in Pyre."},
+            "pyre": {"stos": {"blob": stos}, "paths": {u: f"Y:/RC2/{u[-6:]}" for u in STOS_URLS}}}
+
+
+def test_pyre_stos_answer_restores_urls(store):
+    [qid] = store.submit([pyre_question(store)])
+    n = qid_int(qid)
+    local = [r"C:\Users\x\AppData\Local\Pyre\review\abc\s2.png", "s1.png", r"C:\p\m2.png", "1_m1.png"]
+    store.answer_stos(n, stos_text(local).replace("\n", "\r\n"), "pyre")
+    latest = store.question(n)["latest"]
+    assert latest["answer"] == "registered" and latest["data"]["via"] == "pyre"
+    assert latest["data"]["stos"] == stos_text(STOS_URLS)
+    store.answer_stos(n, stos_text(STOS_URLS), "drop")  # URLs already restored by Pyre
+    for bad in (stos_text([r"C:\p\other.png"] + local[1:]), "too\nshort\n",
+                stos_text(local).replace("1 1 100 100", "x")):
+        with pytest.raises(Invalid):
+            store.answer_stos(n, bad, "pyre")
+    with pytest.raises(Invalid, match="links no .stos"):
+        store.answer_stos(qid_int(store.submit([choose()])[0]), stos_text(STOS_URLS), "pyre")
+
+
+def test_pyre_question_checks(store):
+    q = pyre_question(store)
+    with pytest.raises(Invalid, match="not an http"):
+        store.submit([{**q, "pyre": {"stos": {"blob": store.put_blob(stos_text(["a.png"] * 4).encode(), "application/x-stos")}}}])
+    with pytest.raises(Invalid, match="no local path"):
+        store.submit([{**q, "pyre": {**q["pyre"], "paths": {}}}])
+    with pytest.raises(Invalid, match="answer must be one of"):
+        store.answer(qid_int(store.submit([choose()])[0]), {"answer": "registered", "data": {"stos": "x"}})
+
+
+def test_pyre_http_stos_route(server):
+    base, service = server
+    s = service.store
+    s.put_volume("RC2", {"title": "RC2", "description": "d"})
+    s.put_project("rc2-11", {"volume": "RC2", "title": "P", "goal": "G"})
+    [qid] = s.submit([pyre_question(s)])
+    code, body = call(base + f"/api/questions/{qid}/stos?via=drop", stos_text(["s2.png", "s1.png", "m2.png", "m1.png"]).encode(),
+                      ctype="application/x-stos")
+    assert code == 200, body
+    assert s.question(qid_int(qid))["latest"]["data"] == {"stos": stos_text(STOS_URLS), "via": "drop"}
+    assert call(base + f"/api/questions/{qid}/stos", b"\xff\xfe")[0] == 400

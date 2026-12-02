@@ -19,11 +19,18 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from minischema import SchemaError, validate
+from stos_text import StosError, restore_urls, url_lines
 
 KEEP_ANSWERED_DAYS = 7
 BLOB_RE = re.compile(r"^[0-9a-f]{64}\.[a-z0-9]{1,5}$")
 EXT_BY_TYPE = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp",
-               "image/svg+xml": "svg", "application/pdf": "pdf", "text/plain": "txt", "application/json": "json"}
+               "image/svg+xml": "svg", "application/pdf": "pdf", "text/plain": "txt", "application/json": "json",
+               "image/tiff": "tif", "application/x-stos": "stos"}
+BLOB_URL_RE = re.compile(r"/blobs/([0-9a-f]{64}\.[a-z0-9]{1,5})(?:/[^/]*)?$")
+MAX_STOS = 16 * 1024 * 1024
+# The answer a question with "pyre" takes from Pyre's Submit to Review or a .stos dropped on its page.
+REGISTERED = {"value": "registered", "label": "Registered in Pyre",
+              "data": {"type": "object", "required": ["stos"], "properties": {"stos": {"type": "string"}}}}
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS volumes (name TEXT PRIMARY KEY, title TEXT, description TEXT, updated TEXT);
@@ -128,9 +135,10 @@ class TypeRegistry:
         return t
 
 
-def allowed_answers(qtype: dict, payload: dict) -> dict[str, dict]:
-    """Answer value -> its definition: the type's answers plus options listed in the payload."""
-    out: dict[str, dict] = {}
+def allowed_answers(qtype: dict, payload: dict, pyre: bool = False) -> dict[str, dict]:
+    """Answer value -> its definition: the type's answers, options listed in the payload, and "registered" when the
+    question links a .stos for Pyre."""
+    out: dict[str, dict] = {"registered": REGISTERED} if pyre else {}
     field = qtype.get("answers_from_payload")
     if field:
         for opt in payload.get(field) or []:
@@ -299,10 +307,52 @@ class Store:
         for field in ("parent", "supersedes"):
             if field in q:
                 self.get_row(qid_int(q[field]))
+        if "pyre" in q:
+            self._check_pyre(q["pyre"])
         blocked = q.get("blocked_by", {})
         if "question" in blocked:
             self.get_row(qid_int(blocked["question"]))
         return payload
+
+    def _pyre_stos_text(self, pyre: dict) -> str:
+        """The question's .stos (its image and mask lines are URLs)."""
+        ref = pyre["stos"]
+        if "blob" in ref:
+            try:
+                with open(self.blob_path(ref["blob"]), encoding="utf-8") as f:
+                    return f.read()
+            except OSError as e:
+                raise Invalid(f"pyre.stos: blob {ref['blob']} was not uploaded (POST /api/blobs)") from e
+        req = urllib.request.Request(ref["url"], headers={"User-Agent": "nornir-review-kit"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read(MAX_STOS).decode("utf-8")
+        except (OSError, ValueError) as e:
+            raise Invalid(f"pyre.stos: {ref['url']} could not be read ({str(e)[:120]})") from e
+
+    def _check_pyre(self, pyre: dict) -> None:
+        """The linked .stos must name its images and masks by URL, and pyre.paths (when given) must cover them."""
+        if "url" in pyre["stos"] and not self.check_links:
+            return
+        try:
+            urls = url_lines(self._pyre_stos_text(pyre))
+        except StosError as e:
+            raise Invalid(f"pyre.stos: {e}") from e
+        paths = pyre.get("paths")
+        if paths is not None:
+            missing = [u for u in urls.values() if u not in paths]
+            if missing:
+                raise Invalid(f"pyre.paths has no local path for {', '.join(missing)}")
+
+    @staticmethod
+    def _pyre_blobs(pyre: dict) -> set[str]:
+        """Blobs a Pyre question uses: its .stos and any image or mask URL that is a blob of this service."""
+        out = {pyre["stos"]["blob"]} if "blob" in pyre["stos"] else set()
+        for url in [*(pyre.get("paths") or {}), pyre["stos"].get("url", "")]:
+            m = BLOB_URL_RE.search(url)
+            if m:
+                out.add(m.group(1))
+        return out
 
     def submit(self, questions: list[dict]) -> list[str]:
         """Validate every question, then store all of them (all or none); return their ids."""
@@ -330,9 +380,11 @@ class Store:
                 n = cur.lastrowid
                 for s in subject.get("sections", []):
                     self._db.execute("INSERT INTO question_sections VALUES (?,?)", (n, s))
-                for ref in q.get("images", {}).values():
-                    if "blob" in ref:
-                        self._db.execute("INSERT INTO question_blobs VALUES (?,?)", (n, ref["blob"]))
+                blobs = {ref["blob"] for ref in q.get("images", {}).values() if "blob" in ref}
+                if "pyre" in q:
+                    blobs |= self._pyre_blobs(q["pyre"])
+                for b in sorted(blobs):
+                    self._db.execute("INSERT INTO question_blobs VALUES (?,?)", (n, b))
                 if "supersedes" in q:
                     self._db.execute("UPDATE questions SET status='superseded', changed=? WHERE id=? AND status='open'",
                                      (now, qid_int(q["supersedes"])))
@@ -421,7 +473,7 @@ class Store:
             raise Invalid(f"{qid_text(n)} was {row['status']} by the agent; it takes no answers")
         doc = json.loads(row["doc"])
         qtype = self.types.get(row["type"])
-        allowed = allowed_answers(qtype, doc["payload"])
+        allowed = allowed_answers(qtype, doc["payload"], "pyre" in doc)
         spec = allowed.get(body["answer"])
         if spec is None:
             raise Invalid(f"answer must be one of {sorted(allowed)}")
@@ -444,6 +496,18 @@ class Store:
         if self.on_answer:
             self.on_answer(q, q["latest"])
         return {"id": qid_text(n), "status": status, "cursor": cur.lastrowid}
+
+    def answer_stos(self, n: int, text: str, via: str) -> dict:
+        """Answer "registered" with a .stos from Pyre or a dropped file, its image and mask lines set back to the
+        question's URLs."""
+        doc = json.loads(self.get_row(n)["doc"])
+        if "pyre" not in doc:
+            raise Invalid(f"{qid_text(n)} links no .stos for Pyre, so it takes no .stos answer")
+        try:
+            stos = restore_urls(text, self._pyre_stos_text(doc["pyre"]))
+        except StosError as e:
+            raise Invalid(f"the .stos was not accepted: {e}") from e
+        return self.answer(n, {"answer": "registered", "data": {"stos": stos, "via": via}})
 
     def answers_since(self, since: int = 0, limit: int = 500, **filters: Any) -> dict:
         """Answers after cursor `since`, each with its question's cross-references; filters as in find()."""

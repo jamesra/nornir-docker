@@ -31,14 +31,14 @@ import legacy_sets
 import mqtt_lite
 from minischema import SchemaError
 from relay import Relay, apply_batch
-from store import Invalid, NotFound, Store, qid_int
+from store import MAX_STOS, Invalid, NotFound, Store, qid_int
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAX_JSON = 4 * 1024 * 1024
 MAX_BLOB = 64 * 1024 * 1024
 PAGE_RE = re.compile(r"^/(|next|v/.*|p/.*|q/.*)$")
 STATIC_RE = re.compile(r"^/static/((?:types/)?[A-Za-z0-9_\-]+\.(?:js|css|html|svg|png))$")
-API_Q_RE = re.compile(r"^/api/questions/(q[0-9]{6,})(?:/(answer|withdraw|release))?$")
+API_Q_RE = re.compile(r"^/api/questions/(q[0-9]{6,})(?:/(answer|stos|withdraw|release))?$")
 FILTERS = {"volume": str, "project": str, "section": int, "type": str, "status": str, "batch": str, "owner": str,
            "dispatcher_item": int, "transform_kind": str, "transform_name": str}
 
@@ -165,7 +165,9 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             return self._file(os.path.join(SERVICE.web_dir, *m.group(1).split("/")))
         if path.startswith("/blobs/"):
-            return self._file(store.blob_path(path[len("/blobs/"):]), cache=True)
+            # /blobs/<sha>.<ext> or /blobs/<sha>.<ext>/<file name>: the name only labels the link (Pyre names its
+            # download after it, and two files with the same content keep separate URLs).
+            return self._file(store.blob_path(path[len("/blobs/"):].split("/")[0]), cache=True)
         if path == "/api/types":
             return self._json(200, {"types": store.types.all()})
         if path == "/api/overview":
@@ -212,6 +214,14 @@ class Handler(BaseHTTPRequestHandler):
             n = qid_int(m.group(1))
             if m.group(2) == "answer":
                 return self._json(200, store.answer(n, self._json_body()))
+            if m.group(2) == "stos":
+                # The raw .stos from Pyre's Submit to Review, or from a file dropped on the page (?via=drop).
+                try:
+                    text = self._body(MAX_STOS).decode("utf-8")
+                except UnicodeDecodeError as e:
+                    raise Invalid("the .stos is not UTF-8 text") from e
+                via = "drop" if parse_qs(urlparse(self.path).query).get("via") == ["drop"] else "pyre"
+                return self._json(200, store.answer_stos(n, text, via))
             if m.group(2) == "withdraw":
                 return self._json(200, store.set_status(n, "withdrawn"))
             return self._json(200, store.release(n))

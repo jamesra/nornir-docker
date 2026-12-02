@@ -70,6 +70,21 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
   - Each payload is specific to its question.
   - Only the fields the type's view needs are checked; any other field is kept and shown under "Question data".
   - Payload fields named `image` must be keys of `images`.
+- **`pyre`** (optional, any type): register a pair in Pyre (James, 2026-12-01, items 96/97).
+  - `{"stos": {"blob": "<sha>.stos", "name"?: "1034-1033.stos"} | {"url": "https://..."}, "paths"?: {url: local path}}`.
+    The `.stos` names every image and mask by an http(s) URL (any host James's PC can reach); submit checks that.
+    `paths` maps each URL back to the asking session's own file; `review_client.py stos-answer` uses it.
+  - The page shows **Open in Pyre**: `pyre://review?stos=<url>&submit=<origin>/api/questions/<id>/stos` (Pyre
+    1.8.16+). Pyre downloads the `.stos`, images and masks, and **File > Submit to Review** answers.
+  - `POST /api/questions/<id>/stos` takes the raw `.stos` (Pyre, or a file dropped on the page: `?via=drop`). Each
+    image and mask line is set back to the question's URL for that role; a line must be that URL or a path whose file
+    name ends with the URL's file name, else 400. The answer is `registered` with `data` `{"stos", "via"}`.
+  - `review_client.py pyre-stos <local .stos>` uploads the images and masks as blobs (URL
+    `/blobs/<sha>.<ext>/<file name>`: the name keeps same-content files apart) and prints the `pyre` object; in a
+    submitted batch, `"pyre": {"file": "<local .stos>"}` does the same. The relay does not convert `{"file"}`:
+    relayed questions give a `.stos` URL (storage2 https) with URL images.
+  - `review_client.py stos-answer <qid> <out .stos>` writes the answer with the local paths (relative to the output
+    folder where possible), e.g. into the stos group's `Manual` folder.
 - **Answer** (`POST /api/questions/<id>/answer`): `{"answer", "data"?, "note"?}`.
   - Every answer is kept and the latest one wins.
   - The note is stored verbatim.

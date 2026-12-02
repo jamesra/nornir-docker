@@ -140,6 +140,16 @@ async function renderNav() {
   if (cur) cur.scrollIntoView({ block: "nearest" });
 }
 
+// New questions show up without a reload (James, 2026-12-01): the nav refreshes each minute and on return to the tab.
+// Only the nav: the main pane may hold a placement in progress.
+async function refreshNav() {
+  if (document.hidden) return;
+  const top = navEl.scrollTop;
+  try { await renderNav(); navEl.scrollTop = top; } catch (e) { /* keep the old list; retry next time */ }
+}
+setInterval(refreshNav, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshNav(); });
+
 document.getElementById("navtoggle").addEventListener("click", e => {
   const shown = document.body.classList.toggle("navshown");
   e.currentTarget.setAttribute("aria-expanded", String(shown));
@@ -186,6 +196,7 @@ function describeAnswer(a) {
     const t = a.data.transform;
     text += ` (dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${(+t.rotate).toFixed(2)}°` : ""})`;
   }
+  if (a.data && a.data.stos) text += ` (.stos from ${a.data.via === "drop" ? "a dropped file" : "Pyre"})`;
   if (a.data && a.data.point) text += ` at y ${Math.round(a.data.point[0])}, x ${Math.round(a.data.point[1])} in ${a.data.frame}`;
   return `${text} · ${a.at}${a.note ? " · note: " + a.note : ""}`;
 }
@@ -317,7 +328,7 @@ async function questionPage(q, opts) {
     el("h1", { text: q.prompt }),
     richText(q.description),
     el("details", {}, el("summary", { text: `How to answer: ${t.title}` }), richText(t.description || "")),
-    view, noteBox, status);
+    q.pyre ? pyreBox(q, { status }) : null, view, noteBox, status);
   if (q.held) card.append(el("p", { class: "err", text: "Held: " + q.blocked_by.text }));
   if (q.status === "withdrawn" || q.status === "superseded") card.append(el("p", { class: "err", text: `The agent ${q.status} this question.` }));
   if (q.latest) { status.className = "status ok"; status.textContent = `${q.status}: ${describeAnswer(q.latest)}`; }
@@ -331,6 +342,38 @@ async function questionPage(q, opts) {
   }
   card.append(el("details", {}, el("summary", { text: "Question data" }), el("pre", { text: JSON.stringify(q.payload, null, 1) })));
   return [goalBox(project), card];
+}
+
+// Register in Pyre (question.pyre): open the linked .stos in Pyre's review mode; its Submit to Review answers the
+// question. A .stos saved locally in Pyre can be dropped here instead.
+function pyreBox(q, shell) {
+  const s = q.pyre.stos;
+  const stosUrl = s.url || `${location.origin}/blobs/${s.blob}${s.name ? "/" + encodeURIComponent(s.name) : ""}`;
+  const submitUrl = `${location.origin}/api/questions/${q.id}/stos`;
+  const link = `pyre://review?stos=${encodeURIComponent(stosUrl)}&submit=${encodeURIComponent(submitUrl)}`;
+  const drop = el("label", { class: "dropzone", text: "…or drop a .stos you saved in Pyre here (or tap to pick one)" });
+  const input = el("input", { type: "file", accept: ".stos" });
+  drop.append(input);
+  const send = async file => {
+    if (!file) return;
+    shell.status.className = "status"; shell.status.textContent = `sending ${file.name}…`;
+    try {
+      const r = await fetch(`/api/questions/${q.id}/stos?via=drop`, { method: "POST", body: await file.text(),
+        headers: { "Content-Type": "application/x-stos" } });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || r.status);
+      shell.status.className = "status ok"; shell.status.textContent = `saved: registered (.stos ${file.name})`;
+      renderNav().catch(() => { /* the nav refreshes on its own */ });
+    } catch (e) { shell.status.className = "status err"; shell.status.textContent = "NOT saved: " + e.message; }
+  };
+  input.addEventListener("change", () => send(input.files[0]));
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); send(e.dataTransfer.files[0]); });
+  return el("div", { class: "pyrebox" },
+    el("a", { class: "button", href: link, text: "Open in Pyre (review mode)",
+      title: "Pyre downloads the .stos, images and masks; File > Submit to Review answers this question" }),
+    el("a", { href: stosUrl, text: " .stos", download: "" }), drop);
 }
 
 // ---- pages -----------------------------------------------------------------------------------------------------

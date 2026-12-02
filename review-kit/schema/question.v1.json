@@ -44,6 +44,22 @@
       }
     },
     "payload": {"type": "object"},
+    "pyre": {
+      "description": "Register in Pyre: a .stos whose image and mask lines are http(s) URLs. The page links pyre://review; Pyre's Submit to Review (or a .stos dropped on the page) answers 'registered' with the .stos, its image and mask lines set back to these URLs. paths maps each URL to the asking session's own path, for review_client.py stos-answer.",
+      "type": "object",
+      "required": ["stos"],
+      "additionalProperties": false,
+      "properties": {
+        "stos": {
+          "anyOf": [
+            {"type": "object", "required": ["url"], "properties": {"url": {"type": "string", "pattern": "^https?://", "maxLength": 2000}}},
+            {"type": "object", "required": ["blob"], "properties": {"blob": {"type": "string", "pattern": "^[0-9a-f]{64}\\.[a-z0-9]{1,5}$"},
+                                                                    "name": {"type": "string", "pattern": "^[A-Za-z0-9._\\-]{1,200}$"}}}
+          ]
+        },
+        "paths": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 1000}}
+      }
+    },
     "blocked_by": {
       "type": "object",
       "required": ["text"],

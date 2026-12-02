@@ -106,3 +106,8 @@ body.navshown #nav { display: block; position: fixed; inset: 52px 0 0 0; z-index
 .mark { display: inline-block; width: 1.1em; text-align: center; font-weight: 700; }
 .mark.done { color: var(--ok); } .mark.kick { color: #d4a000; } .mark.open, .mark.held { color: var(--muted); }
 #nav .navhide { display: flex; gap: 6px; align-items: center; font-size: .9rem; color: var(--muted); margin: 0 0 6px; cursor: pointer; }
+.pyrebox { display: grid; gap: 8px; margin: 10px 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.pyrebox a.button { display: inline-block; padding: 10px 16px; border-radius: 10px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; width: fit-content; }
+.dropzone { display: block; padding: 14px; border: 2px dashed var(--line); border-radius: 10px; color: var(--muted); cursor: pointer; text-align: center; }
+.dropzone.over { border-color: var(--accent); color: var(--ink); }
+.dropzone input { display: none; }
