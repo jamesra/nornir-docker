@@ -125,7 +125,14 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
     // B turns about its centre, so use its rotated extent.
     const t = rot * Math.PI / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
     const hx = (c * bw + s * bh) / 2, hy = (s * bw + c * bh) / 2, bcx = off[1] + bw / 2, bcy = off[0] + bh / 2;
-    const ux0 = Math.min(0, bcx - hx), ux1 = Math.max(aw, bcx + hx), uy0 = Math.min(0, bcy - hy), uy1 = Math.max(ah, bcy + hy);
+    let ux0 = Math.min(0, bcx - hx), ux1 = Math.max(aw, bcx + hx), uy0 = Math.min(0, bcy - hy), uy1 = Math.max(ah, bcy + hy);
+    // A piece on a much larger main body (James, 2026-12-02, q000464: "too much space ... crop the view a bit
+    // tighter"): fit B with a margin of 15% of its size instead of all of A. Tile pairs (A about B's size) keep both whole.
+    if (aw * ah > 2 * bw * bh) {
+      const m = 0.3 * Math.max(hx, hy);
+      ux0 = Math.max(ux0, bcx - hx - m); ux1 = Math.min(ux1, bcx + hx + m);
+      uy0 = Math.max(uy0, bcy - hy - m); uy1 = Math.min(uy1, bcy + hy + m);
+    }
     z = 0.95 * Math.min((stage.clientWidth || 600) / (ux1 - ux0), (stage.clientHeight || 400) / (uy1 - uy0));
     layout();
     centreOn((uy0 + uy1) / 2, (ux0 + ux1) / 2);
