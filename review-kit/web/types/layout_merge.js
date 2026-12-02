@@ -126,6 +126,24 @@ export async function view(q, ctx) {
   }
   function select(label) { selected = label; paint(); layout(); }
 
+  // Middle button (James, 2026-12-02): drag pans the whole view, the frames and everything in them together.
+  let pan = null;
+  stage.addEventListener("pointerdown", e => {
+    if (e.button !== 1) return;
+    e.preventDefault(); e.stopPropagation();
+    stage.setPointerCapture(e.pointerId);
+    pan = { id: e.pointerId, x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+  }, true);
+  stage.addEventListener("pointermove", e => {
+    if (!pan || e.pointerId !== pan.id) return;
+    stage.scrollLeft = pan.left - (e.clientX - pan.x);
+    stage.scrollTop = pan.top - (e.clientY - pan.y);
+  });
+  const endPan = e => { if (pan && e.pointerId === pan.id) pan = null; };
+  stage.addEventListener("pointerup", endPan);
+  stage.addEventListener("pointercancel", endPan);
+  stage.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll cursor
+
   // Wheel (James, 2026-12-02): over an image it zooms about the cursor; anywhere else on the stage it scrolls the
   // page, never the stage itself (pan the stage by its scrollbars or touch).
   stage.addEventListener("wheel", e => {
@@ -150,6 +168,7 @@ export async function view(q, ctx) {
   const holds = (pc, [wy, wx]) => { const [py, px] = pos.get(pc.label); return wy >= py && wy <= py + pc.h && wx >= px && wx <= px + pc.w; };
   for (const pc of pieces) {
     pc.el.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
       const pt = worldPoint(e);
       let target = selected && holds(byLabel.get(selected), pt) ? selected : null;
       if (!target) {

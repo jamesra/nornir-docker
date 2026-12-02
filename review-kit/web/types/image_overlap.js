@@ -160,8 +160,26 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
     stage.scrollTop = (fy - y0) * z - (e.clientY - r.top);
   }, { passive: false });
 
+  // Middle button (James, 2026-12-02): drag pans the whole view, the frames and everything in them together.
+  let pan = null;
+  stage.addEventListener("pointerdown", e => {
+    if (e.button !== 1) return;
+    e.preventDefault(); e.stopPropagation();
+    stage.setPointerCapture(e.pointerId);
+    pan = { id: e.pointerId, x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+  }, true);
+  stage.addEventListener("pointermove", e => {
+    if (!pan || e.pointerId !== pan.id) return;
+    stage.scrollLeft = pan.left - (e.clientX - pan.x);
+    stage.scrollTop = pan.top - (e.clientY - pan.y);
+  });
+  const endPan = e => { if (pan && e.pointerId === pan.id) pan = null; };
+  stage.addEventListener("pointerup", endPan);
+  stage.addEventListener("pointercancel", endPan);
+  stage.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll cursor
+
   let drag = null;
-  imB.addEventListener("pointerdown", e => { e.preventDefault(); imB.setPointerCapture(e.pointerId); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, off: off.slice() }; });
+  imB.addEventListener("pointerdown", e => { if (e.button !== 0) return; e.preventDefault(); imB.setPointerCapture(e.pointerId); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, off: off.slice() }; });
   imB.addEventListener("pointermove", e => {
     if (!drag || e.pointerId !== drag.id) return;
     off = [drag.off[0] + (e.clientY - drag.y) / z, drag.off[1] + (e.clientX - drag.x) / z];
