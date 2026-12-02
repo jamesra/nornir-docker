@@ -76,7 +76,9 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
     that URL (a `.stos` served from its own folder, e.g. https://storage2.connectomes.pitt.edu/claude-transfer/...);
     submit checks that. Answers keep the lines as the question's `.stos` wrote them. For volume data, take the web
     address from the volume's about.xml or the identity server, never a drive or UNC path (James, 2026-12-02).
-    `paths` maps each URL back to the asking session's own file; `review_client.py stos-answer` uses it.
+    `paths` maps each URL back to the asking session's own file; `review_client.py stos-answer` uses it. When given,
+    it must cover every image and mask URL (relative lines as resolved against the `.stos` URL), else submit is
+    refused; omit it when the answer's `.stos` is used next to the original (relative lines are kept as written).
   - The page shows **Open in Pyre**: `pyre://review?stos=<url>&submit=<origin>/api/questions/<id>/stos` (Pyre
     1.8.16+). Pyre downloads the `.stos`, images and masks, and **File > Submit to Review** answers.
   - `POST /api/questions/<id>/stos` takes the raw `.stos` (Pyre, or a file dropped on the page: `?via=drop`). Each
