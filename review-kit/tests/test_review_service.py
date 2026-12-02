@@ -409,7 +409,7 @@ def test_pyre_stos_answer_restores_urls(store):
 
 def test_pyre_question_checks(store):
     q = pyre_question(store)
-    with pytest.raises(Invalid, match="not an http"):
+    with pytest.raises(Invalid, match="not under the .stos URL"):
         store.submit([{**q, "pyre": {"stos": {"blob": store.put_blob(stos_text(["a.png"] * 4).encode(), "application/x-stos")}}}])
     with pytest.raises(Invalid, match="no local path"):
         store.submit([{**q, "pyre": {**q["pyre"], "paths": {}}}])
@@ -428,3 +428,26 @@ def test_pyre_http_stos_route(server):
     assert code == 200, body
     assert s.question(qid_int(qid))["latest"]["data"] == {"stos": stos_text(STOS_URLS), "via": "drop"}
     assert call(base + f"/api/questions/{qid}/stos", b"\xff\xfe")[0] == 400
+
+
+def test_pyre_stos_url_with_relative_lines(server):
+    """A .stos served from its folder (storage2 https) names images relative to itself; answers keep those lines."""
+    base, service = server
+    s = service.store
+    s.put_volume("RC2", {"title": "RC2", "description": "d"})
+    s.put_project("rc2-11", {"volume": "RC2", "title": "P", "goal": "G"})
+    relative = ["../imgs/s2.png", "../imgs/s1.png", r"..\imgs\m 2.png", "m1.png"]
+    blob = s.put_blob(stos_text(relative).encode(), "application/x-stos")
+    stos_url = f"{base}/blobs/{blob}/start/q.stos"
+    q = {**pyre_question(s), "pyre": {"stos": {"url": stos_url}}}
+    [qid] = s.submit([q])
+    root = f"{base}/blobs/{blob}/"
+    resolved = [root + "imgs/s2.png", root + "imgs/s1.png", root + "imgs/m%202.png", root + "start/m1.png"]
+    code, body = call(base + f"/api/questions/{qid}/stos", stos_text(resolved).encode(), ctype="application/x-stos")
+    assert code == 200, body
+    assert s.question(qid_int(qid))["latest"]["data"]["stos"] == stos_text(relative)
+    dropped = stos_text(["s2.png", "s1.png", "m 2.png", "m1.png"]).encode()
+    assert call(base + f"/api/questions/{qid}/stos?via=drop", dropped, ctype="application/x-stos")[0] == 200
+    bad = {**q, "pyre": {"stos": {"url": f"{base}/blobs/{s.put_blob(stos_text([r'C:\x.png'] * 4).encode(), 'application/x-stos')}"}}}
+    with pytest.raises(Invalid, match="not under the .stos URL"):
+        s.submit([bad])

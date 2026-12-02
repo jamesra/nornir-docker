@@ -331,16 +331,17 @@ class Store:
             raise Invalid(f"pyre.stos: {ref['url']} could not be read ({str(e)[:120]})") from e
 
     def _check_pyre(self, pyre: dict) -> None:
-        """The linked .stos must name its images and masks by URL, and pyre.paths (when given) must cover them."""
+        """The linked .stos must name its images and masks by URL (or relative to its own URL), and pyre.paths (when
+        given) must cover the URLs."""
         if "url" in pyre["stos"] and not self.check_links:
             return
         try:
-            urls = url_lines(self._pyre_stos_text(pyre))
+            urls = url_lines(self._pyre_stos_text(pyre), pyre["stos"].get("url"))
         except StosError as e:
             raise Invalid(f"pyre.stos: {e}") from e
         paths = pyre.get("paths")
         if paths is not None:
-            missing = [u for u in urls.values() if u not in paths]
+            missing = [u for u, _ in urls.values() if u not in paths]
             if missing:
                 raise Invalid(f"pyre.paths has no local path for {', '.join(missing)}")
 
@@ -504,7 +505,7 @@ class Store:
         if "pyre" not in doc:
             raise Invalid(f"{qid_text(n)} links no .stos for Pyre, so it takes no .stos answer")
         try:
-            stos = restore_urls(text, self._pyre_stos_text(doc["pyre"]))
+            stos = restore_urls(text, self._pyre_stos_text(doc["pyre"]), doc["pyre"]["stos"].get("url"))
         except StosError as e:
             raise Invalid(f"the .stos was not accepted: {e}") from e
         return self.answer(n, {"answer": "registered", "data": {"stos": stos, "via": via}})

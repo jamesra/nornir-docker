@@ -72,7 +72,10 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
   - Payload fields named `image` must be keys of `images`.
 - **`pyre`** (optional, any type): register a pair in Pyre (James, 2026-12-01, items 96/97).
   - `{"stos": {"blob": "<sha>.stos", "name"?: "1034-1033.stos"} | {"url": "https://..."}, "paths"?: {url: local path}}`.
-    The `.stos` names every image and mask by an http(s) URL (any host James's PC can reach); submit checks that.
+    The `.stos` names every image and mask by an http(s) URL, or, for a `.stos` given by `url`, by a path relative to
+    that URL (a `.stos` served from its own folder, e.g. https://storage2.connectomes.pitt.edu/claude-transfer/...);
+    submit checks that. Answers keep the lines as the question's `.stos` wrote them. For volume data, take the web
+    address from the volume's about.xml or the identity server, never a drive or UNC path (James, 2026-12-02).
     `paths` maps each URL back to the asking session's own file; `review_client.py stos-answer` uses it.
   - The page shows **Open in Pyre**: `pyre://review?stos=<url>&submit=<origin>/api/questions/<id>/stos` (Pyre
     1.8.16+). Pyre downloads the `.stos`, images and masks, and **File > Submit to Review** answers.
