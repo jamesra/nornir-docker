@@ -204,11 +204,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"blob": name, "url": f"/blobs/{name}"})
         if path == "/api/questions":
             body = self._json_body()
-            ids = store.submit(body if isinstance(body, list) else [body])
-            return self._json(200, {"ids": ids, "urls": [f"/q/{i}" for i in ids]})
+            report: dict = {}
+            ids = store.submit(body if isinstance(body, list) else [body], report)
+            return self._json(200, {"ids": ids, "urls": [f"/q/{i}" for i in ids], **report})
         if path == "/api/batch":
-            ids = apply_batch(store, self._json_body(), None, None)
-            return self._json(200, {"ids": ids, "urls": [f"/q/{i}" for i in ids]})
+            report = {}
+            ids = apply_batch(store, self._json_body(), None, None, report)
+            return self._json(200, {"ids": ids, "urls": [f"/q/{i}" for i in ids], **report})
         m = API_Q_RE.match(path)
         if m and m.group(2):
             n = qid_int(m.group(1))

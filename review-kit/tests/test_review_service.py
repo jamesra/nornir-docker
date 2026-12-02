@@ -180,6 +180,23 @@ def test_withdraw_and_supersede(store):
     assert [q["id"] for q in store.find(status="open")] == [c]
 
 
+
+def test_newer_question_covering_the_same_tiles_supersedes_older(store):
+    """RC2 2026-12-02 (q000168): James answered a tile question a newer one already covered."""
+    def tiles(*ts, section=11, **extra):
+        q = overlap(store, **extra)
+        q["subject"] = {**q["subject"], "sections": [section], "items": [f"tile {t}" for t in ts]}
+        return q
+    [partial, one, two, other_section] = store.submit([tiles(927, 930), tiles(927), tiles(928), tiles(927, section=12)])
+    report = {}
+    [region] = store.submit([tiles(927, 928, 929, supersedes=[partial])], report)
+    status = lambda q: store.question(qid_int(q))["status"]
+    assert [status(q) for q in (one, two, other_section, partial)] == ["superseded", "superseded", "open", "superseded"]
+    assert report["superseded"] == {region: sorted([one, two, partial])}
+    report = {}
+    [late] = store.submit([tiles(929, 931)], report)
+    assert status(region) == "open" and report["overlaps"] == {late: {region: ["tile 929"]}}
+
 def test_held_until_released_or_blocker_answered(store):
     [blocker] = store.submit([choose()])
     [by_q, by_text] = store.submit([choose(blocked_by={"text": "after 204", "question": blocker}),

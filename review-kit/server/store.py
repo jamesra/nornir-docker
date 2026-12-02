@@ -54,6 +54,25 @@ CREATE INDEX IF NOT EXISTS ix_a_qid ON answers(qid);
 """
 
 
+
+TILE_ITEM_RE = re.compile(r"^tile (\d+)$")
+
+
+def tile_items(q: dict) -> set[str]:
+    """The "tile N" items of a question's subject (normalized to "tile N")."""
+    out = set()
+    for item in (q.get("subject") or {}).get("items") or []:
+        m = TILE_ITEM_RE.match(str(item).strip())
+        if m:
+            out.add(f"tile {int(m.group(1))}")
+    return out
+
+
+def superseded_ids(q: dict) -> list[str]:
+    """The question ids a question names in supersedes (one id or a list)."""
+    s = q.get("supersedes")
+    return [] if s is None else [s] if isinstance(s, str) else list(s)
+
 class Invalid(ValueError):
     """The request breaks the formats or refers to something that does not exist; the message says what."""
 
@@ -306,9 +325,10 @@ class Store:
                 problem = check_link(ref["url"])
                 if problem:
                     raise Invalid(f"image '{key}': {ref['url']} is not reachable ({problem})")
-        for field in ("parent", "supersedes"):
-            if field in q:
-                self.get_row(qid_int(q[field]))
+        if "parent" in q:
+            self.get_row(qid_int(q["parent"]))
+        for qid in superseded_ids(q):
+            self.get_row(qid_int(qid))
         if "pyre" in q:
             self._check_pyre(q["pyre"])
         blocked = q.get("blocked_by", {})
@@ -363,8 +383,36 @@ class Store:
                 out.add(m.group(1))
         return out
 
-    def submit(self, questions: list[dict]) -> list[str]:
-        """Validate every question, then store all of them (all or none); return their ids."""
+    def _covered(self, q: dict, n: int) -> tuple[list[int], dict[str, list[str]]]:
+        """Older open questions of q's project and sections that name tiles q also names.
+
+        RC2 (2026-12-02, q000168): James answered tile questions that a newer question about the same tiles already
+        covered. An older question whose every "tile N" item is in q's items is superseded by q; one that shares only
+        some is returned as an overlap for the submitter to resolve.
+        """
+        mine = tile_items(q)
+        sections = q["subject"].get("sections", [])
+        if not mine or not sections:
+            return [], {}
+        rows = self._db.execute(
+            "SELECT DISTINCT q.id, q.doc FROM questions q JOIN question_sections s ON s.qid = q.id WHERE q.status='open'"
+            f" AND q.project=? AND q.id<? AND s.section IN ({','.join('?' * len(sections))})",
+            (q["project"], n, *sections)).fetchall()
+        covered, overlaps = [], {}
+        for r in rows:
+            theirs = tile_items(json.loads(r["doc"]))
+            if theirs and theirs <= mine:
+                covered.append(r["id"])
+            elif theirs & mine:
+                overlaps[qid_text(r["id"])] = sorted(theirs & mine)
+        return covered, overlaps
+
+    def submit(self, questions: list[dict], report: dict | None = None) -> list[str]:
+        """Validate every question, then store all of them (all or none); return their ids.
+
+        Older open questions the new ones cover are superseded; *report* (if given) receives "superseded"
+        {new id: [old ids]} and "overlaps" {new id: {old id: shared tile items}}.
+        """
         if not isinstance(questions, list) or not questions:
             raise Invalid("send a question or a non-empty list of questions")
         checked = []
@@ -394,10 +442,17 @@ class Store:
                     blobs |= self._pyre_blobs(q["pyre"])
                 for b in sorted(blobs):
                     self._db.execute("INSERT INTO question_blobs VALUES (?,?)", (n, b))
-                if "supersedes" in q:
+                covered, overlaps = self._covered(q, n)
+                old = sorted({qid_int(x) for x in superseded_ids(q)} | set(covered))
+                for o in old:
                     self._db.execute("UPDATE questions SET status='superseded', changed=? WHERE id=? AND status='open'",
-                                     (now, qid_int(q["supersedes"])))
+                                     (now, o))
                 ids.append(qid_text(n))
+                if report is not None:
+                    if old:
+                        report.setdefault("superseded", {})[qid_text(n)] = [qid_text(o) for o in old]
+                    if overlaps:
+                        report.setdefault("overlaps", {})[qid_text(n)] = overlaps
         return ids
 
     def get_row(self, n: int) -> sqlite3.Row:

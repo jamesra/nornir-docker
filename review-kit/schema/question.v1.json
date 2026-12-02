@@ -31,7 +31,7 @@
     "owner": {"type": "string", "maxLength": 100},
     "dispatcher_item": {"type": "integer", "minimum": 0},
     "parent": {"$ref": "#/definitions/qid"},
-    "supersedes": {"$ref": "#/definitions/qid"},
+    "supersedes": {"anyOf": [{"$ref": "#/definitions/qid"}, {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/definitions/qid"}}]},
     "prompt": {"type": "string", "minLength": 1, "maxLength": 300},
     "description": {"type": "string", "minLength": 1, "maxLength": 20000},
     "images": {

@@ -46,7 +46,8 @@ def named_entries(batch: dict, field: str) -> list[tuple[str, dict]]:
     return pairs
 
 
-def apply_batch(store: Store, batch: object, read_file: Callable[[str], bytes] | None, batch_name: str | None) -> list[str]:
+def apply_batch(store: Store, batch: object, read_file: Callable[[str], bytes] | None, batch_name: str | None,
+                report: dict | None = None) -> list[str]:
     """Create the batch's volumes and projects, upload {"file"} images, submit its questions; return their ids."""
     if isinstance(batch, list):
         batch = {"questions": batch}
@@ -71,7 +72,7 @@ def apply_batch(store: Store, batch: object, read_file: Callable[[str], bytes] |
                 if ctype is None:
                     raise Invalid(f"image '{key}': unsupported file type {name}")
                 q["images"][key] = {"blob": store.put_blob(read_file(name), ctype)}
-    return store.submit(questions)
+    return store.submit(questions, report)
 
 
 def _get(url: str, timeout: float = 30.0) -> bytes:

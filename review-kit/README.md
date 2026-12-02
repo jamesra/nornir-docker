@@ -62,6 +62,10 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
   - `transform` is what the answers decide; `finalize` matches on it.
 - **`supersedes`** closes the named question as `superseded` when the new one is submitted; there is no need to
   withdraw it (a later withdraw returns 400 "is superseded").
+  It takes one id or a list. The service also supersedes, by itself, any older open question of the same project
+  and section whose every `tile N` subject item the new question names (RC2, 2026-12-02: James answered a tile
+  question a newer one already covered). Submit replies list them in `superseded`, and partial tile overlaps in
+  `overlaps` for the submitter to resolve. Name a question's tiles as `tile N` items so this works.
 - **Images:**
   - A `url` stays live, so link only files James's devices can load, and never overwrite a linked file.
   - A `blob` comes from `POST /api/blobs` (raw bytes plus Content-Type).
