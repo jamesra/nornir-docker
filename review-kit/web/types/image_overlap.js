@@ -116,16 +116,13 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
       load().then(h => { if (h) { cur[side] = h; im.dataset.hires = "yes"; applySrc(); } else im.dataset.hires = "none"; });
     });
   }
-  // Zoom so the overlap of A and B (at the current placement) plus a quarter tile around it fills the stage, and
-  // centre on it; when they don't overlap, fit both whole.
+  // Zoom so both tiles fit whole on the stage at the current placement, and centre on them (James, 2026-12-02:
+  // "make sure both tiles can fit on the screen"; it used to zoom to the overlap).
   function fit() {
-    let ux0 = Math.max(0, off[1]), ux1 = Math.min(aw, off[1] + bw), uy0 = Math.max(0, off[0]), uy1 = Math.min(ah, off[0] + bh);
-    if (ux1 - ux0 > 0.02 * aw && uy1 - uy0 > 0.02 * ah) {
-      const m = 0.25 * Math.max(aw, ah);
-      ux0 -= m; ux1 += m; uy0 -= m; uy1 += m;
-    } else {
-      ux0 = Math.min(0, off[1]); ux1 = Math.max(aw, off[1] + bw); uy0 = Math.min(0, off[0]); uy1 = Math.max(ah, off[0] + bh);
-    }
+    // B turns about its centre, so use its rotated extent.
+    const t = rot * Math.PI / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
+    const hx = (c * bw + s * bh) / 2, hy = (s * bw + c * bh) / 2, bcx = off[1] + bw / 2, bcy = off[0] + bh / 2;
+    const ux0 = Math.min(0, bcx - hx), ux1 = Math.max(aw, bcx + hx), uy0 = Math.min(0, bcy - hy), uy1 = Math.max(ah, bcy + hy);
     z = 0.95 * Math.min((stage.clientWidth || 600) / (ux1 - ux0), (stage.clientHeight || 400) / (uy1 - uy0));
     layout();
     centreOn((uy0 + uy1) / 2, (ux0 + ux1) / 2);

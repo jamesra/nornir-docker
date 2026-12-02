@@ -15,7 +15,7 @@ header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); borde
 header.top .home { font-weight: 700; text-decoration: none; color: var(--ink); }
 header.top .nextlink { margin-left: auto; }
 #crumbs { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-main { max-width: 1600px; margin: 12px 0 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+main { margin: 12px 0 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 h1 { margin: 0; font-size: 1.35rem; } h2 { margin: 0; font-size: 1.15rem; } h3 { margin: 8px 0 4px; font-size: 1rem; }
 .muted, .meta { color: var(--muted); } .meta { font-size: .9rem; overflow-wrap: anywhere; }
 .card { background: var(--card); border-radius: 10px; padding: 14px; border: 2px solid transparent; min-width: 0; }
@@ -46,8 +46,8 @@ button:disabled { opacity: .5; }
 textarea { width: 100%; font: inherit; margin-top: 10px; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--bg); color: var(--ink); min-height: 4.5em; }
 .status { margin: 8px 0 0; min-height: 1.4em; overflow-wrap: anywhere; }
-.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.thumbs figure { margin: 0; max-width: min(320px, 100%); } .thumbs img { width: 100%; border-radius: 6px; display: block; }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 8px; margin-top: 10px; }
+.thumbs figure { margin: 0; min-width: 0; } .thumbs img { width: 100%; border-radius: 6px; display: block; }
 figcaption { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
 details { margin-top: 10px; } summary { cursor: pointer; color: var(--muted); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; background: var(--bg); padding: 8px; border-radius: 6px; }
@@ -56,7 +56,7 @@ td, th { border-bottom: 1px solid var(--line); padding: 4px 10px 4px 0; text-ali
 .pager { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .pager .pos { color: var(--muted); }
 /* image views */
-.stage { position: relative; overflow: auto; background: var(--stage); border-radius: 6px; height: max(320px, calc(100vh - 260px)); touch-action: pan-x pan-y; }
+.stage { position: relative; overflow: auto; background: var(--stage); border-radius: 6px; height: var(--view-h); touch-action: pan-x pan-y; }
 .world { position: relative; }
 .world img { position: absolute; user-select: none; -webkit-user-drag: none; max-width: none; transform-origin: 50% 50%; }
 .world img.b { cursor: grab; touch-action: none; outline: 2px solid #ffb000; }
@@ -65,14 +65,15 @@ td, th { border-bottom: 1px solid var(--line); padding: 4px 10px 4px 0; text-ali
 .nudge { display: grid; grid-template-columns: repeat(3, 44px); gap: 4px; }
 .nudge button { padding: 6px 0; }
 canvas.view { width: 100%; height: auto; display: block; background: var(--stage); border-radius: 6px; }
-canvas.pan { touch-action: none; cursor: grab; height: min(65vh, 620px); }
+canvas.pan { touch-action: none; cursor: grab; height: var(--view-h); }
+canvas.view:not(.pan) { width: auto; max-width: 100%; max-height: var(--view-h); margin: 0 auto; }
 canvas.pan.closeup { cursor: crosshair; }
 .pairs { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
 .pairs figure { margin: 0; min-width: 0; }
 .items { display: grid; gap: 6px; margin-top: 10px; }
 .items label { display: flex; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 4px 0; }
 select { font: inherit; padding: 6px; border-radius: 8px; min-height: 40px; }
-.pairs canvas.pan { height: min(45vh, 420px); }
+.pairs canvas.pan { height: var(--view-h); }
 /* placement in full screen (Fullscreen API) or as a fixed overlay where that API is missing (iPhone) */
 .placement:fullscreen, .placement.overlay { background: var(--bg); padding: 8px 12px; overflow: auto; display: flex; flex-direction: column; }
 .placement.overlay { position: fixed; inset: 0; z-index: 50; }
@@ -111,3 +112,6 @@ body.navshown #nav { display: block; position: fixed; inset: 52px 0 0 0; z-index
 .dropzone { display: block; padding: 14px; border: 2px dashed var(--line); border-radius: 10px; color: var(--muted); cursor: pointer; text-align: center; }
 .dropzone.over { border-color: var(--accent); color: var(--ink); }
 .dropzone input { display: none; }
+.text, textarea, .status, .goal { max-width: 120ch; }
+:root { --view-h: max(240px, calc(100vh - var(--header-h, 56px) - 12px)); }
+@supports (height: 100dvh) { :root { --view-h: max(240px, calc(100dvh - var(--header-h, 56px) - 12px)); } }

@@ -159,6 +159,7 @@ navEl.addEventListener("click", e => { if (e.target.closest("a")) document.body.
 function crumbs(...links) {
   const c = document.getElementById("crumbs");
   c.replaceChildren(...links.flatMap((l, i) => [i ? " › " : "", l.href ? el("a", { href: l.href, text: l.text }) : l.text]));
+  setHeaderHeight();  // the crumbs can wrap the header onto more lines
 }
 
 function counts(c) {
@@ -498,6 +499,24 @@ async function nextPage() {
   return [pager, ...parts];
 }
 
+// Image views are one screen high below the header (--view-h in app.css); the header wraps on narrow screens.
+function setHeaderHeight() {
+  const header = document.querySelector("header.top");
+  if (header) document.documentElement.style.setProperty("--header-h", header.getBoundingClientRect().height + "px");
+}
+setHeaderHeight();
+addEventListener("resize", setHeaderHeight);
+
+// Scroll so the question's image view is whole on screen under the header (each view is at most one screen high).
+function showViewWhole() {
+  const view = main.querySelector(".stage, canvas.view");
+  if (!view) return;
+  const r = view.getBoundingClientRect();
+  if (r.top >= 0 && r.bottom <= innerHeight) return;
+  const header = document.querySelector("header.top");
+  scrollTo({ top: r.top + scrollY - (header ? header.getBoundingClientRect().height : 0) - 6 });
+}
+
 async function route() {
   [OVERVIEW, TYPES] = await Promise.all([api("/api/overview"), api("/api/types").then(t => t.types)]);
   const path = decodeURIComponent(location.pathname);
@@ -510,6 +529,7 @@ async function route() {
   else if ((m = path.match(/^\/q\/(q[0-9]+)\/?$/))) parts = await singlePage(m[1]);
   else parts = [el("p", { class: "err", text: "Unknown page" })];
   main.replaceChildren(...parts.filter(Boolean));
+  requestAnimationFrame(showViewWhole);
   await renderNav().catch(e => navEl.replaceChildren(el("p", { class: "err", text: "Questions list failed: " + e.message })));
 }
 

@@ -2,7 +2,11 @@
 // optional strip of images. Yes / No are the default options. A condition goes in the note ("b, if ...").
 
 function thumbs(q, ctx) {
-  const list = q.payload.images || [];
+  // payload.images orders and labels the strip; without it, show every image the question carries that no option
+  // shows (q000219 sent two images and no list, and the page showed neither).
+  const onOptions = new Set((q.payload.options || []).map(o => o.image).filter(Boolean));
+  const list = q.payload.images ||
+    Object.keys(q.images || {}).filter(k => !onOptions.has(k)).map(k => ({ image: k, label: k }));
   if (!list.length) return null;
   return ctx.el("div", { class: "thumbs" }, list.map(im => ctx.el("figure", {},
     ctx.el("a", { href: ctx.imageUrl(im.image), target: "_blank", rel: "noopener" },
