@@ -208,7 +208,12 @@ export async function view(q, ctx) {
           pos.forEach((o, k) => { all[k] = round(o); });
           return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2) });
         } }),
-      el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure…", onclick: () => ctx.answer("unsure") })));
+      el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure…", title: "Saves where the pieces are now too, so the agent (or your note) can refer to it",
+        onclick: () => {
+          const all = {};
+          pos.forEach((o, k) => { all[k] = round(o); });
+          return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2) });
+        } })));
   // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
   const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");
   const refit = () => requestAnimationFrame(() => { fullBtn.textContent = isFull() ? "Exit full screen" : "Full screen"; fit(); });

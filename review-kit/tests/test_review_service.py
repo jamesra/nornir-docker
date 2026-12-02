@@ -533,3 +533,15 @@ def test_image_overlap_not_aligned(store):
         store.answer(n, {"answer": "not aligned", "data": {"frames": ["c"]}})
     store.answer(n, {"answer": "not aligned", "data": {"frames": ["a", "b"]}})
     assert store.question(n)["latest"]["data"]["frames"] == ["a", "b"]
+
+
+def test_unsure_keeps_the_hand_placement(store):
+    """James, 2026-12-02: an unsure answer also saves where he left B."""
+    b = blob(store)
+    q = {**choose(project="rc2-11"), "type": "image_overlap", "subject": {"volume": "RC2", "sections": [147]},
+         "images": {"a": {"blob": b}, "b": {"blob": b}},
+         "payload": {"a": {"image": "a", "ds": 8}, "b": {"image": "b", "ds": 8}}}
+    [qid] = store.submit([q])
+    n = qid_int(qid)
+    store.answer(n, {"answer": "unsure", "note": "near the vessel?", "data": {"transform": {"translate": [10, 20]}, "precision": 4.0}})
+    assert store.question(n)["latest"]["data"]["transform"]["translate"] == [10, 20]

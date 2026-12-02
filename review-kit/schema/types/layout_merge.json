@@ -42,7 +42,9 @@
                              "precision": {"type": "number", "minimum": 0}}}},
     {"value": "version", "label": "This version is right",
      "data": {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}}}},
-    {"value": "unsure", "label": "Unsure", "requires_note": true}
+    {"value": "unsure", "label": "Unsure", "requires_note": true,
+     "data": {"type": "object", "properties": {"pieces": {"type": "object"}, "moved": {"type": "array"}, "from": {"type": ["string", "null"]},
+                                               "precision": {"type": "number", "minimum": 0}}}}
   ],
   "answer_convention": "placed: data.pieces maps every piece label to its origin [y, x] in the shared frame; moved lists the pieces James moved; from is the version he started from (null = start). Move each piece's tiles by pieces[label] - start (or the version's offset). Placements are approximate (data.precision = full-res px per screen px), so the agent may refine each moved piece by a few pixels against its fixed neighbours and should report it."
 }

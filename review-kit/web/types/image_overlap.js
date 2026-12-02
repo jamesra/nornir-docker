@@ -205,7 +205,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save placement",
         onclick: () => ctx.answer("placed", { transform: transform(), precision: precision() }) }),
       el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap") }),
-      el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", onclick: () => ctx.answer("unsure") })),
+      el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", title: "Saves where B is now too, so the agent (or your note) can refer to it",
+        onclick: () => ctx.answer("unsure", { transform: transform(), precision: precision() }) })),
     notAlignedBar(q, ctx));
   // Full screen: the placement box fills the screen (CSS .placement:fullscreen) and refits; falls back to a
   // fixed overlay where the Fullscreen API is missing (iPhone Safari).

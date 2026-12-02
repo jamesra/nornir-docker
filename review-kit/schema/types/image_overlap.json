@@ -45,6 +45,10 @@
     {"value": "not aligned", "label": "Mosaic not aligned",
      "data": {"type": "object", "required": ["frames"],
               "properties": {"frames": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"enum": ["a", "b"]}}}}},
-    {"value": "unsure", "label": "Unsure", "requires_note": true}
+    {"value": "unsure", "label": "Unsure", "requires_note": true,
+     "data": {"type": "object", "properties": {"transform": {"type": "object", "required": ["translate"],
+       "properties": {"translate": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "rotate": {"type": "number"}}},
+       "precision": {"type": "number", "minimum": 0}}},
+     "hand_placement": "James (2026-12-02): unsure also saves where B was when he answered (data.transform, data.precision), so the agent can use it or his note can refer to it."}
   ]
 }
