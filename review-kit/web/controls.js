@@ -12,12 +12,20 @@ export function nudgePad(el, nudge) {
     el("span"), el("button", { type: "button", text: "↓", onclick: () => nudge(1, 0) }), el("span"));
 }
 
-// Arrow keys on target nudge by one step, Shift by ten.
+// Arrow keys nudge the selection by one step, Shift by ten, wherever the focus is (James, 2026-12-03: "I need arrow
+// keys to nudge the selected tile/mosaic"; they only worked with the stage focused, and a click on a piece button or
+// the note moved the focus away), except while typing in a text box. Listens on the document while target is on
+// the page.
+const typing = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !/^(button|checkbox|radio|range)$/.test(t.type || ""));
 export function arrowKeys(target, nudge, signal) {
-  target.addEventListener("keydown", e => {
+  const onKey = e => {
+    if (!target.isConnected) { document.removeEventListener("keydown", onKey); return; }  // the page moved on
     const k = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
-    if (k) { e.preventDefault(); nudge(k[0] * (e.shiftKey ? 10 : 1), k[1] * (e.shiftKey ? 10 : 1)); }
-  }, { signal });
+    if (!k || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+    e.preventDefault();
+    nudge(k[0] * (e.shiftKey ? 10 : 1), k[1] * (e.shiftKey ? 10 : 1));
+  };
+  document.addEventListener("keydown", onKey, { signal });
 }
 
 // A button that hides something only while held: setVisible(false) on press, setVisible(true) on release.
