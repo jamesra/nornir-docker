@@ -173,16 +173,32 @@ export async function view(q, ctx) {
   // The piece whose tile centre is nearest the click, whatever lies on top (James, 2026-12-02: "selection ... based
   // on which tile the click is closest to the center of, even if it is obstructed"). Tile centres come from the
   // payload (tile_centres, full-res offsets from the piece origin); a piece without them counts its box centre.
+  // A movable piece's tile under the click wins over the fixed body's tiles around it (James, 2026-12-02, q000568:
+  // "I can't easily select individual tiles"): single tiles lying on the body were nearer a body tile's centre.
+  const centresOf = pc => pc.tile_centres || [[pc.h / 2, pc.w / 2]];
+  const tileHalf = (() => {
+    const single = pieces.filter(pc => (pc.tiles || []).length === 1);  // a one-tile piece's image is that tile
+    if (single.length) {
+      const hs = single.map(pc => pc.h).sort((a, b) => a - b), ws = single.map(pc => pc.w).sort((a, b) => a - b);
+      return [hs[hs.length >> 1] / 2, ws[ws.length >> 1] / 2];
+    }
+    const all = pieces.flatMap(centresOf).slice(0, 400);  // else ~half the nearest-neighbour spacing
+    const nn = all.map((c, i) => Math.min(...all.filter((_, j) => j !== i).map(d => Math.hypot(c[0] - d[0], c[1] - d[1]))))
+      .filter(Number.isFinite).sort((a, b) => a - b);
+    const h = nn.length ? 0.55 * nn[nn.length >> 1] : 0;
+    return [h, h];
+  })();
   function nearestPiece([wy, wx]) {
-    let best = null, bestD = Infinity;
+    let best = null, bestD = Infinity, inTile = null, inD = Infinity;
     for (const pc of pieces) {
       const [py, px] = pos.get(pc.label);
-      for (const [cy, cx] of pc.tile_centres || [[pc.h / 2, pc.w / 2]]) {
-        const d = (py + cy - wy) ** 2 + (px + cx - wx) ** 2;
+      for (const [cy, cx] of centresOf(pc)) {
+        const ddy = py + cy - wy, ddx = px + cx - wx, d = ddy * ddy + ddx * ddx;
         if (d < bestD) { bestD = d; best = pc; }
+        if (!pc.fixed && Math.abs(ddy) <= tileHalf[0] && Math.abs(ddx) <= tileHalf[1] && d < inD) { inD = d; inTile = pc; }
       }
     }
-    return best;
+    return inTile || best;
   }
   for (const pc of pieces) {
     dragMove(pc.el, {
