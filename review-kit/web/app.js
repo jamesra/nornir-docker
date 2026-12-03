@@ -396,11 +396,17 @@ async function homePage() {
   const out = [el("h1", { text: "Questions for review" })];
   const n = OVERVIEW.volumes.reduce((s, v) => s + (v.counts.open || 0), 0);
   out.push(el("div", { class: "bar" }, el("a", { href: "/next" }, el("button", { class: "primary", type: "button", text: `Answer next (${n} open)` }))));
-  for (const v of OVERVIEW.volumes) {
-    out.push(el("a", { class: "card", href: `/v/${encodeURIComponent(v.name)}/`, style: "display:block;color:inherit;text-decoration:none" },
-      el("h2", { text: v.title === v.name ? v.name : `${v.name}: ${v.title}` }),
-      v.description ? richText(v.description) : null,
-      el("div", { class: "counts", text: counts(v.counts) })));
+  // Volumes with nothing open are hidden (James, 2026-12-03: "On the review landing page, hide volumes with no open
+  // questions"); a fold at the end still reaches them, e.g. to change an old answer.
+  const card = v => el("a", { class: "card", href: `/v/${encodeURIComponent(v.name)}/`, style: "display:block;color:inherit;text-decoration:none" },
+    el("h2", { text: v.title === v.name ? v.name : `${v.name}: ${v.title}` }),
+    v.description ? richText(v.description) : null,
+    el("div", { class: "counts", text: counts(v.counts) }));
+  const idle = OVERVIEW.volumes.filter(v => !v.counts.open);
+  for (const v of OVERVIEW.volumes) if (v.counts.open) out.push(card(v));
+  if (idle.length) {
+    out.push(el("details", {}, el("summary", { class: "muted", text: `${idle.length} volume${idle.length > 1 ? "s" : ""} with no open questions: ${idle.map(v => v.name).join(", ")}` }),
+      ...idle.map(card)));
   }
   for (const e of OVERVIEW.relay_errors || []) out.push(el("p", { class: "err", text: `Relay batch ${e.batch} was refused: ${e.error}` }));
   return out;
