@@ -673,3 +673,30 @@ def test_unsure_keeps_the_hand_placement(store):
     n = qid_int(qid)
     store.answer(n, {"answer": "unsure", "note": "near the vessel?", "data": {"transform": {"translate": [10, 20]}, "precision": 4.0}})
     assert store.question(n)["latest"]["data"]["transform"]["translate"] == [10, 20]
+
+
+def test_cut_at_marks_and_needs_work_carry_marks_and_lines(store):
+    """James, 2026-12-03, q000702: any approval can say where to cut; "cut" and "needs work" carry the marks and lines."""
+    b = blob(store)
+    frames = [{"label": "v9", "image": "m", "ds": 8, "tile_centres": {"1": [100, 100], "2": [100, 900]},
+               "tile_boxes": {"1": [0, 0, 200, 600], "2": [0, 500, 200, 1100]}}]
+    [q1, q2, q3] = store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
+                                  "payload": {"frames": frames}} for _ in range(3)])
+    data = {"marks": [{"point": [100, 550], "frame": "v9", "tiles": [1, 2]}],
+            "lines": [{"points": [[0, 500], [200, 520], [400, 510]], "frame": "v9", "joins": [[1, 2]]}],
+            "cuts": [{"tiles": [1, 2], "point": [100, 550], "frame": "v9"}]}
+    store.answer(qid_int(q1), {"answer": "cut", "data": data})
+    assert store.question(qid_int(q1))["status"] == "answered"
+    assert store.question(qid_int(q1))["latest"]["data"]["cuts"][0]["tiles"] == [1, 2]
+    with pytest.raises(Invalid, match="needs a note"):
+        store.answer(qid_int(q2), {"answer": "needs work", "data": data})
+    store.answer(qid_int(q2), {"answer": "needs work", "data": data, "note": "cut here, then redo"})
+    assert store.question(qid_int(q2))["latest"]["data"]["lines"][0]["points"][1] == [200, 520]
+    with pytest.raises(Invalid, match="points"):   # a line needs two points
+        store.answer(qid_int(q3), {"answer": "cut", "data": {"lines": [{"points": [[0, 500]], "frame": "v9"}]}})
+    with pytest.raises(Invalid, match="marks"):    # 200 marks at most
+        store.answer(qid_int(q3), {"answer": "cut", "data": {"marks": [{"point": [1, 1], "frame": "v9"}] * 201}})
+    store.answer(qid_int(q3), {"answer": "cut", "data": {"marks": [{"point": [1, 1], "frame": "v9"}] * 200}})
+    with pytest.raises(Invalid, match="tile_centres"):
+        store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
+                       "payload": {"frames": [{"label": "v9", "image": "m", "tile_centres": {"1": [1, 2, 3]}}]}}])

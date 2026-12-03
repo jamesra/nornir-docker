@@ -1,7 +1,7 @@
 {
   "type": "approve_images",
   "title": "Approve a result",
-  "description": "Look at the result (flicker, side by side or one at a time; pinch or wheel to zoom, drag to pan; all views move together) and approve, reject or ask for more work. Tap Close-up, then a spot, to ask the agent for a closer view there; the question stays open and the close-up appears under it. For where a tile goes: \"Mis-merge\" when it fits partly in each place (tap the wrong seams first; when the question knows its seams, you then place the two tiles of each marked seam yourself), \"Show more candidates\" when these aren't enough, \"None fits: place it myself\" to drag it into place.",
+  "description": "Look at the result (flicker, side by side or one at a time; pinch or wheel to zoom, drag to pan; all views move together) and approve, reject or ask for more work. Tap Close-up, then a spot, to ask the agent for a closer view there; the question stays open and the close-up appears under it. For where a tile goes: \"Mis-merge\" when it fits partly in each place (tap the wrong seams first; when the question knows its seams, you then place the two tiles of each marked seam yourself), \"Show more candidates\" when these aren't enough, \"None fits: place it myself\" to drag it into place. To say where to cut a mosaic: \"Mark wrong seams\" and tap each bad seam, or \"Cut line\" and tap points across the mosaic (End line finishes one); then \"Cut at marks and redo\". Marks and lines show on every frame, and \"Needs work\" keeps them too.",
   "default_payload": {},
   "payload": {
     "type": "object",
@@ -11,7 +11,9 @@
         "type": "array", "minItems": 1, "maxItems": 12,
         "items": {
           "type": "object", "required": ["label", "image"],
-          "properties": {"label": {"type": "string", "maxLength": 100}, "image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}}
+          "properties": {"label": {"type": "string", "maxLength": 100}, "image": {"type": "string"}, "ds": {"type": "number", "minimum": 0},
+                         "tile_centres": {"type": "object", "additionalProperties": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}},
+                         "tile_boxes": {"type": "object", "additionalProperties": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}}}}
         }
       },
       "metrics": {"type": ["object", "array"]},
@@ -50,17 +52,36 @@
                                          "properties": {"image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}}}}}
     }
   },
+  "frame_convention": "Every frame is drawn in one shared full-res frame [y, x]: frame image px x ds = full-res px, the image's top-left at [0, 0]. Marks, lines and close-up points are full-res [y, x] in that frame, with the label of the frame they were made on. Optional, per frame: tile_centres maps each tile id to its centre [y, x] and tile_boxes to its outline [min y, min x, max y, max x], both in that frame's full-res px; with them the page resolves marks and lines to tile joins (and shows the outlines while marking).",
+  "cut_convention": "James, 2026-12-03, q000702: cut the mosaic at each marked seam (the join of the two tiles nearest the point) and along each line (every join between two tiles whose centres lie on opposite sides of a line segment, i.e. the segment between the tile centres crosses it), then repair the pieces again (translate, relax, grid-refine) per the mosaic repair skill. Applies to the data of \"cut\" and of \"needs work\" (with its note). data.marks[] {point, frame, tiles: [a, b] the two nearest tiles}; data.lines[] {points, frame, joins: [[a, b], ...] neighbour tiles (outlines overlap, else centres within 1.5 tile pitches) whose centre-to-centre segment crosses the line}; data.cuts[] {tiles: [a, b], point, frame} is the union of those joins, one per tile pair and frame (tiles, joins and cuts only where the frame has tile_centres). Apply each cut as a ManualOffsets row \"a b nan nan\" (no overlap: Translate drops the measured offset; comment \"cut by James qNNN\") and cut the fragments with breakdown.py seams, which also cuts every crosscheck join a line crosses (crosscheck pairs reach several tile pitches).",
   "answers_from_payload": "choices",
   "answers": [
     {"value": "approve", "label": "Approve"},
     {"value": "reject", "label": "Reject"},
-    {"value": "needs work", "label": "Needs work", "requires_note": true},
+    {"value": "needs work", "label": "Needs work", "requires_note": true,
+     "data": {"type": "object", "properties": {
+       "marks": {"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["point", "frame"], "properties": {
+         "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "frame": {"type": "string"}, "tiles": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["integer", "string"]}}}}},
+       "lines": {"type": "array", "maxItems": 50, "items": {"type": "object", "required": ["points", "frame"], "properties": {
+         "points": {"type": "array", "minItems": 2, "maxItems": 200, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}}, "frame": {"type": "string"},
+         "joins": {"type": "array", "maxItems": 2000, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["integer", "string"]}}}}}},
+       "cuts": {"type": "array", "maxItems": 4000, "items": {"type": "object", "required": ["tiles", "point", "frame"], "properties": {
+         "tiles": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["integer", "string"]}}, "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "frame": {"type": "string"}}}}}}},
+    {"value": "cut", "label": "Cut at marks and redo",
+     "data": {"type": "object", "properties": {
+       "marks": {"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["point", "frame"], "properties": {
+         "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "frame": {"type": "string"}, "tiles": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["integer", "string"]}}}}},
+       "lines": {"type": "array", "maxItems": 50, "items": {"type": "object", "required": ["points", "frame"], "properties": {
+         "points": {"type": "array", "minItems": 2, "maxItems": 200, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}}, "frame": {"type": "string"},
+         "joins": {"type": "array", "maxItems": 2000, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["integer", "string"]}}}}}},
+       "cuts": {"type": "array", "maxItems": 4000, "items": {"type": "object", "required": ["tiles", "point", "frame"], "properties": {
+         "tiles": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["integer", "string"]}}, "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "frame": {"type": "string"}}}}}}},
     {"value": "closeup", "label": "Close-up", "keeps_open": true,
      "data": {"type": "object", "required": ["point", "frame"], "properties": {
        "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
        "frame": {"type": "string"}, "radius": {"type": "number", "minimum": 0}}}},
     {"value": "mismerge", "label": "Mis-merge: partly right in each",
-     "data": {"type": "object", "properties": {"marks": {"type": "array", "maxItems": 50, "items": {
+     "data": {"type": "object", "properties": {"marks": {"type": "array", "maxItems": 200, "items": {
        "type": "object", "required": ["point", "frame"], "properties": {
          "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "frame": {"type": "string"}}}},
        "placements": {"type": "array", "maxItems": 50, "items": {
