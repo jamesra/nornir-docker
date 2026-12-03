@@ -29,7 +29,7 @@ export async function view(q, ctx) {
   const x0 = Math.min(...tiles.map(t => t.x)), y0 = Math.min(...tiles.map(t => t.y));
   const x1 = Math.max(...tiles.map(t => t.x + t.w)), y1 = Math.max(...tiles.map(t => t.y + t.h));
   const v = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s: 0 };
-  const cv = el("canvas", { class: "view pan" });
+  const cv = el("canvas", { class: "view pan", "data-viewer": "" });
   let pending = false;
   function scheduleDraw() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; draw(); }); } }
 

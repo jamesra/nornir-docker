@@ -131,3 +131,39 @@ body.navshown #nav { display: block; position: fixed; inset: 52px 0 0 0; z-index
 .card.saving button[data-choice] { opacity: .6; pointer-events: none; }
 /* the note box and status line inside a full-screen placement */
 .placement:fullscreen textarea, .placement.overlay textarea { min-height: 3em; flex: 0 0 auto; }
+
+/* workspace: a question with an image view. The view is a square on the short axis, the controls fill the long
+   axis in a panel that scrolls on its own; the page itself never scrolls (James, 2026-12-02). */
+body.workspace { height: 100vh; height: 100dvh; overflow: hidden; padding-bottom: 0; display: flex; flex-direction: column; }
+body.workspace .layout { flex: 1 1 auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+body.workspace #nav { display: none; }
+body.workspace #navtoggle { display: inline-block; }
+body.workspace.navshown #nav { display: block; }
+body.workspace.nohead header.top { display: none; }
+body.workspace main { margin: 0; height: 100%; min-height: 0; display: grid; gap: 10px; padding: 6px 0;
+  grid-template-columns: minmax(0, calc(100dvh - var(--header-h, 56px) - 12px)) minmax(300px, 1fr); grid-template-rows: minmax(0, 1fr); }
+@media (orientation: portrait) {
+  body.workspace main { grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, min(calc(100vw - 32px), calc(100% - 220px))) minmax(0, 1fr); }
+}
+.ws-view { min-width: 0; min-height: 0; }
+.ws-view > [data-viewer] { width: 100%; height: 100%; }
+.ws-view > [data-viewer] > div { height: 100%; }
+.ws-view .stage, .ws-view canvas.pan, .ws-view canvas.view { height: 100%; max-height: none; }
+.ws-view .pairs { height: 100%; }
+.ws-view .pairs figure { display: flex; flex-direction: column; min-height: 0; }
+.ws-view .pairs canvas.pan { flex: 1 1 auto; height: auto; min-height: 0; }
+.ws-side { min-width: 0; min-height: 0; overflow-y: auto; display: grid; gap: 10px; align-content: start; padding-right: 4px; }
+.ws-side .card { padding: 10px; }
+.ws-side .placement { display: flex; flex-direction: column; }
+.ws-side .placement > h3 { order: -2; margin-top: 0; }
+.ws-side .placement > .answers { order: -1; margin-top: 4px; }
+.ws-side h1 { font-size: 1.15rem; }
+.ws-side .about summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-side .about[open] summary { white-space: normal; }
+.ws-side .bar { margin-top: 6px; gap: 6px; }
+.ws-side button { padding: 8px 12px; }
+.ws-side button { min-height: 36px; padding: 5px 10px; }
+.ws-side .bar.pieces button { min-height: 28px; padding: 2px 8px; font-size: .85rem; }
+.ws-side .nudge { grid-template-columns: repeat(3, 36px); }
+.ws-side .readout { font-size: .8rem; }

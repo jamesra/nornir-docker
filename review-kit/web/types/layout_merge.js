@@ -59,7 +59,7 @@ export async function view(q, ctx) {
   const movable = pieces.filter(pc => !pc.fixed);
   let selected = movable.length ? movable[0].label : null;
   let colour = true, z = 0;
-  const stage = el("div", { class: "stage" });
+  const stage = el("div", { class: "stage", "data-viewer": "" });
   const world = el("div", { class: "world" });
   const focusBox = p.focus ? el("div", { class: "focus", title: p.focus.label || "" }) : null;
   // Removed pieces (James, 2026-12-02, q000552: "a way to remove unplaceable/damaged tiles entirely ... a red x
@@ -212,7 +212,8 @@ export async function view(q, ctx) {
   // page, never the stage itself (pan the stage by its scrollbars or touch).
   stage.addEventListener("wheel", e => {
     e.preventDefault();
-    if (e.target.tagName !== "IMG") { window.scrollBy(0, e.deltaY); return; }
+    // in the workspace layout the page does not scroll, so the wheel zooms anywhere on the stage
+    if (e.target.tagName !== "IMG" && !document.body.classList.contains("workspace")) { window.scrollBy(0, e.deltaY); return; }
     const r = stage.getBoundingClientRect();
     const fx = (stage.scrollLeft + e.clientX - r.left) / z + x0, fy = (stage.scrollTop + e.clientY - r.top) / z + y0;
     z *= Math.exp(-e.deltaY / 400);
@@ -345,7 +346,7 @@ export async function view(q, ctx) {
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
       el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn, startFrom, resetBtn, ...undo.buttons(el), nudgePad),
-    el("div", { class: "bar" },
+    el("div", { class: "bar answers" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save layout",
         onclick: () => {
           const all = {};
@@ -361,6 +362,7 @@ export async function view(q, ctx) {
   // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
   fullscreenToggle(box, fullBtn, fit, ctx.footer);
   paint();
+  stage.refit = fit;  // the page calls it after moving the stage into the workspace layout
   requestAnimationFrame(fit);
   out.append(box);
   return out;

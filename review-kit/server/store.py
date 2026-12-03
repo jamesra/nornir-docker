@@ -221,6 +221,9 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA_SQL)
+        # applied: the owner's mark that it acted on the latest answer (JSON {by, at, note?, answer}); added 2026-12-02
+        if "applied" not in {r["name"] for r in self._db.execute("PRAGMA table_info(questions)")}:
+            self._db.execute("ALTER TABLE questions ADD COLUMN applied TEXT")
 
     # ---- volumes and projects ------------------------------------------------------------------------------
     def _check_name(self, name: object, what: str = "name") -> None:
@@ -516,6 +519,10 @@ class Store:
         out = {**doc, "id": qid_text(n), "status": row["status"], "held": self._held(row, doc),
                "created": row["created"], "changed": row["changed"], "latest": answers[-1] if answers else None,
                "children": kids}
+        if row["applied"]:
+            applied = json.loads(row["applied"])
+            # stale: James answered again after the owner applied, so there is something new to act on
+            out["applied"] = {**applied, "stale": bool(answers) and answers[-1]["cursor"] != applied["answer"]}
         if history:
             out["answers"] = answers
         return out
@@ -594,8 +601,11 @@ class Store:
             raise Invalid(f"the .stos was not accepted: {e}") from e
         return self.answer(n, {"answer": "registered", "data": {"stos": stos, "via": via}})
 
-    def answers_since(self, since: int = 0, limit: int = 500, **filters: Any) -> dict:
-        """Answers after cursor `since`, each with its question's cross-references; filters as in find()."""
+    def answers_since(self, since: int = 0, limit: int = 500, context: bool = False, **filters: Any) -> dict:
+        """Answers after cursor `since`, each with its question's cross-references; filters as in find().
+
+        context: also the question's payload, so an answer's coordinates (A's frame, piece origins) can be applied
+        without the asking session's local files."""
         with self._lock:
             rows = self._db.execute("SELECT a.*, q.id AS q FROM answers a JOIN questions q ON q.id=a.qid"
                                     " WHERE a.id>? ORDER BY a.id LIMIT ?", (since, limit)).fetchall()
@@ -607,8 +617,23 @@ class Store:
                 continue
             out.append({"id": q["id"], "type": q["type"], "project": q["project"], "subject": q["subject"],
                         "batch": q.get("batch"), "owner": q.get("owner"), "dispatcher_item": q.get("dispatcher_item"),
-                        "prompt": q["prompt"], "status": q["status"], **self._answer_out(r)})
+                        "prompt": q["prompt"], "status": q["status"], **self._answer_out(r),
+                        **({"payload": q["payload"]} if context else {})})
         return {"answers": out, "cursor": cursor}
+
+    def mark_applied(self, n: int, body: dict) -> dict:
+        """The owner applied the latest answer: record it, so no session applies it twice (mine hides it)."""
+        if not isinstance(body, dict) or not isinstance(body.get("by"), str) or not body["by"].strip():
+            raise Invalid("applied needs {'by': '<session name>', 'note'?: '...'}")
+        answers = self._answers_of(n)
+        if not answers:
+            raise Invalid(f"{qid_text(n)} has no answer to apply")
+        mark = {"by": body["by"], "at": stamp(), "answer": answers[-1]["cursor"]}
+        if isinstance(body.get("note"), str) and body["note"].strip():
+            mark["note"] = body["note"].strip()
+        with self._lock, self._db:
+            self._db.execute("UPDATE questions SET applied=? WHERE id=?", (json.dumps(mark), n))
+        return {"id": qid_text(n), "applied": mark}
 
     def set_status(self, n: int, status: str) -> dict:
         """Withdraw an open question (the agent no longer needs it)."""

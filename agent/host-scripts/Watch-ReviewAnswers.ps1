@@ -78,9 +78,21 @@ $retryAfter = $null
 function Format-Answer($a) {
     $where = "$($a.subject.volume)"
     if ($a.subject.sections) { $where += ' ' + ($a.subject.sections -join '-') }
-    if ($a.subject.items) { $where += ' ' + ($a.subject.items -join ', ') }
+    if ($a.subject.items) {
+        # tile items name up to 200 tiles: give the other items and a count (the question itself has the list)
+        $tiles = @($a.subject.items | Where-Object { $_ -match '^tile \d+$' })
+        $other = @($a.subject.items | Where-Object { $_ -notmatch '^tile \d+$' })
+        $where += ' ' + (($other + $(if ($tiles.Count) { "$($tiles.Count) tiles" } else { @() })) -join ', ')
+    }
     $item = if ($null -ne $a.dispatcher_item) { " #$($a.dispatcher_item)" } else { '' }
-    $data = if ($a.data) { ' ' + ($a.data | ConvertTo-Json -Compress -Depth 10) } else { '' }
+    $data = ''
+    if ($a.data) {
+        $json = $a.data | ConvertTo-Json -Compress -Depth 10
+        if ($json.Length -gt 800) {
+            $json = $json.Substring(0, 800) + "... (truncated; full: review_client.py answers --since $($a.cursor - 1) --owner `"$($a.owner)`")"
+        }
+        $data = ' ' + $json
+    }
     $note = if ($a.note) { "`n  note (verbatim): $($a.note)" } else { '' }
     "- $($a.id)$item [$where] `"$($a.prompt)`": $($a.answer)$data ($($a.status), owner $($a.owner), batch $($a.batch))$note"
 }

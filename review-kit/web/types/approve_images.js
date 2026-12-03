@@ -14,7 +14,7 @@ export async function view(q, ctx) {
   const v = { cx: W0 / 2, cy: H0 / 2, s: 0 };   // full-res centre and screen px per full-res px (0: fit on first draw)
   let mode = frames.length > 1 ? "flicker" : "single", cur = 0, timer = null, period = 700, closeup = false, mark = null, marking = false;
   const marks = [];
-  const holder = el("div");
+  const holder = el("div", { "data-viewer": "" });
   let canvases = [];
 
   function fit(cv) { if (!v.s) v.s = Math.min(cv.width / W0, cv.height / H0); }

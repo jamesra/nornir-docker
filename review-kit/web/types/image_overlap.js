@@ -87,7 +87,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   const r = Math.hypot(bw, bh) / 2;
   const x0 = Math.min(-r * 2.2, off[1] - 0.2 * bw), x1 = Math.max(aw + r * 0.2, off[1] + 2.2 * r);
   const y0 = Math.min(-r * 2.2, off[0] - 0.2 * bh), y1 = Math.max(ah + r * 0.2, off[0] + 2.2 * r);
-  const stage = el("div", { class: "stage" });
+  const stage = el("div", { class: "stage", "data-viewer": "" });
   const world = el("div", { class: "world" });
   const imA = el("img", { class: "a", src: imgA.src, alt: "A", draggable: "false" });
   const imB = el("img", { class: "b", src: imgB.src, alt: "B", draggable: "false", tabindex: "0" });
@@ -199,7 +199,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   // page, never the stage itself (pan the stage by its scrollbars or touch).
   stage.addEventListener("wheel", e => {
     e.preventDefault();
-    if (e.target.tagName !== "IMG") { window.scrollBy(0, e.deltaY); return; }
+    // in the workspace layout the page does not scroll, so the wheel zooms anywhere on the stage
+    if (e.target.tagName !== "IMG" && !document.body.classList.contains("workspace")) { window.scrollBy(0, e.deltaY); return; }
     const r = stage.getBoundingClientRect();
     const fx = (stage.scrollLeft + e.clientX - r.left) / z + x0, fy = (stage.scrollTop + e.clientY - r.top) / z + y0;
     z *= Math.exp(-e.deltaY / 400);
@@ -290,7 +291,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
       el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn,
       el("button", { type: "button", text: "Reset", onclick: () => { undo.push(); const t = initial(); off = t.translate.slice(); rot = +(t.rotate || 0); layout(); } }),
       ...undo.buttons(el), nudgePad),
-    el("div", { class: "bar" },
+    el("div", { class: "bar answers" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save placement",
         onclick: () => ctx.answer("placed", withMarks({ transform: transform(), precision: precision() })) }),
       ctx.embedded ? null : el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap", withMarks(undefined)) }),
@@ -307,6 +308,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   // Full screen: the placement box fills the screen (CSS .placement:fullscreen) and refits; falls back to a
   // fixed overlay where the Fullscreen API is missing (iPhone Safari).
   fullscreenToggle(box, fullBtn, fit, ctx.footer);
+  stage.refit = fit;  // the page calls it after moving the stage into the workspace layout
   requestAnimationFrame(fit);
   return box;
 }
@@ -338,7 +340,7 @@ function notAlignedBar(q, ctx, withMarks) {
       buttons.forEach(b => b.classList.toggle("chosen", b.dataset.frames === marked));
     },
   }));
-  return el("div", { class: "bar" }, buttons);
+  return el("div", { class: "bar answers" }, buttons);
 }
 
 // ---- versions: flicker and one view per version ----------------------------------------------------------------

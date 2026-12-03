@@ -4,7 +4,7 @@ usage: review_service.py [--data /data] [--port 8097] [--host 0.0.0.0]
 
 Runs in the internal-only review-kit container (James, 2026-12-01: "I want it internal only"). Formats, routes and the
 relay are described in nornir-docker/review-kit/README.md. Environment:
-  REVIEW_KIT_DATA, REVIEW_KIT_PORT      data folder (review.db, blobs/, archive/, legacy sets/ and answers/), port
+  REVIEW_KIT_DATA, REVIEW_KIT_PORT      data folder (review.db, blobs/, archive/), port
   REVIEW_KIT_SCHEMA, REVIEW_KIT_WEB     schema and web folders (default: next to this file's folder)
   REVIEW_KIT_MQTT                       broker host:port for answer events (unset: no events)
   REVIEW_KIT_RELAY_INBOX_URL            https listing of the relay inbox on storage2 (unset: no relay)
@@ -27,7 +27,6 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import legacy_sets
 import mqtt_lite
 from minischema import SchemaError
 from relay import Relay, apply_batch
@@ -38,7 +37,7 @@ MAX_JSON = 4 * 1024 * 1024
 MAX_BLOB = 64 * 1024 * 1024
 PAGE_RE = re.compile(r"^/(|next|v/.*|p/.*|q/.*)$")
 STATIC_RE = re.compile(r"^/static/((?:types/)?[A-Za-z0-9_\-]+\.(?:js|css|html|svg|png))$")
-API_Q_RE = re.compile(r"^/api/questions/(q[0-9]{6,})(?:/(answer|stos|withdraw|release))?$")
+API_Q_RE = re.compile(r"^/api/questions/(q[0-9]{6,})(?:/(answer|stos|withdraw|release|applied))?$")
 FILTERS = {"volume": str, "project": str, "section": int, "type": str, "status": str, "batch": str, "owner": str,
            "dispatcher_item": int, "transform_kind": str, "transform_name": str}
 
@@ -78,7 +77,7 @@ def query_filters(query: dict[str, list[str]]) -> dict[str, Any]:
     """Filters from a query string; unknown keys are refused."""
     out: dict[str, Any] = {}
     for key, values in query.items():
-        if key in ("since", "limit", "held"):
+        if key in ("since", "limit", "held", "context"):
             continue
         if key not in FILTERS:
             raise Invalid(f"unknown filter '{key}' (use {', '.join(FILTERS)})")
@@ -140,8 +139,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": str(e)})
         except NotFound as e:
             self._json(404, {"error": str(e)})
-        except legacy_sets.BadRequest as e:
-            self._json(404 if str(e) == "not found" else 400, {"error": str(e)})
         except Exception:  # noqa: BLE001 - answer 500 and keep serving; the log has the traceback
             traceback.print_exc()
             self._json(500, {"error": "server error; see the container log"})
@@ -176,8 +173,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/overview":
             out = store.overview()
             out["relay_errors"] = SERVICE.relay.errors() if SERVICE.relay else []
-            out["legacy_sets"] = [{"path": p, "title": t, "questions": n, "answered": a}
-                                  for p, t, n, a in legacy_sets.list_sets()]
             return self._json(200, out)
         if path == "/api/questions":
             held = query.get("held", [None])[0]
@@ -192,15 +187,13 @@ class Handler(BaseHTTPRequestHandler):
                 limit = min(int(query.get("limit", ["500"])[0]), 5000)
             except ValueError as e:
                 raise Invalid("since and limit are whole numbers (since: the cursor of the last call)") from e
-            return self._json(200, store.answers_since(since, limit, **query_filters(query)))
+            context = query.get("context", ["0"])[0] == "1"
+            return self._json(200, store.answers_since(since, limit, context, **query_filters(query)))
         if path == "/api/volumes":
             return self._json(200, store.volumes())
         if path == "/api/projects":
             return self._json(200, store.projects())
-        if path == "/_review/answers":
-            return self._json(200, legacy_sets.get_answers(query.get("set", [""])[0]))
-        code, data, ctype, location = legacy_sets.static_file(path)
-        self._send(code, data, ctype, {"Location": location} if location else None)
+        raise NotFound("not found")
 
     def _post(self) -> None:
         path = unquote(urlparse(self.path).path)
@@ -232,17 +225,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, store.answer_stos(n, text, via))
             if m.group(2) == "withdraw":
                 return self._json(200, store.set_status(n, "withdrawn"))
+            if m.group(2) == "applied":
+                return self._json(200, store.mark_applied(n, self._json_body()))
             return self._json(200, store.release(n))
         if path == "/api/finalize":
             return self._json(200, store.finalize(self._json_body()))
         if path == "/api/cleanup":
             return self._json(200, {"removed": store.cleanup()})
-        if path == "/_review/answers":
-            try:
-                body = json.loads(self._body(legacy_sets.MAX_BODY))
-            except ValueError as e:
-                raise Invalid("body is not JSON") from e
-            return self._json(200, legacy_sets.post_answers(body, self.client_address[0]))
         raise NotFound("not found")
 
     def _put(self) -> None:
@@ -251,10 +240,6 @@ class Handler(BaseHTTPRequestHandler):
         for prefix, fn in (("/api/volumes/", store.put_volume), ("/api/projects/", store.put_project)):
             if path.startswith(prefix):
                 return self._json(200, fn(path[len(prefix):], self._json_body()))
-        if path.startswith("/_review/sets/"):
-            set_path = legacy_sets.check_set_path(path[len("/_review/sets/"):].strip("/"))
-            count = legacy_sets.install_set(set_path, self._body(legacy_sets.MAX_SET_ZIP))
-            return self._json(200, {"set": set_path, "files": count, "url": f"/{set_path}/"})
         raise NotFound("not found")
 
 
@@ -292,9 +277,6 @@ def make_service(data: str, schema: str, web: str, check_links: bool, mqtt: str 
                  relay_inbox: str | None, relay_out: str | None) -> Service:
     """Build the store, relay and service (also used by tests)."""
     global SERVICE
-    legacy_sets.DATA = data
-    for sub in ("sets", "answers"):
-        os.makedirs(os.path.join(data, sub), exist_ok=True)
     store = Store(data, schema, web, check_links=check_links)
     relay = None
     if relay_inbox and relay_out:

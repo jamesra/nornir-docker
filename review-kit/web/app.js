@@ -337,12 +337,12 @@ async function questionPage(q, opts) {
   try { view = mod && mod.view ? await mod.view(q, ctx) : genericView(q, ctx); }
   catch (e) { view = el("div", {}, el("p", { class: "err", text: "This question's view failed: " + e.message }), genericView(q, ctx)); }
 
-  card.append(
-    el("div", { class: "meta", text: subjectLine(q) }),
+  card.append(...[
+    el("div", { class: "meta q-about", text: subjectLine(q) }),
     el("h1", { text: q.prompt }),
-    richText(q.description),
-    el("details", {}, el("summary", { text: `How to answer: ${t.title}` }), richText(t.description || "")),
-    q.pyre ? pyreBox(q, { status }) : null, view, noteBox, status);
+    richText(q.description, "text q-about q-desc"),
+    el("details", { class: "q-about" }, el("summary", { text: `How to answer: ${t.title}` }), richText(t.description || "")),
+    q.pyre ? pyreBox(q, { status }) : null, view, noteBox, status].filter(Boolean));
   if (q.held) card.append(el("p", { class: "err", text: "Held: " + ((q.blocked_by && q.blocked_by.text) || "until the agent releases it") }));
   if (q.status === "withdrawn" || q.status === "superseded") card.append(el("p", { class: "err", text: `The agent ${q.status} this question.` }));
   if (q.latest) { status.className = "status ok"; status.textContent = `${q.status}: ${describeAnswer(q.latest)}`; }
@@ -403,11 +403,6 @@ async function homePage() {
       el("div", { class: "counts", text: counts(v.counts) })));
   }
   for (const e of OVERVIEW.relay_errors || []) out.push(el("p", { class: "err", text: `Relay batch ${e.batch} was refused: ${e.error}` }));
-  if (OVERVIEW.legacy_sets.length) {
-    out.push(el("details", {}, el("summary", { text: `${OVERVIEW.legacy_sets.length} older question sets` }),
-      el("ul", {}, OVERVIEW.legacy_sets.map(s => el("li", {}, el("a", { href: `/${s.path}/`, text: s.title }),
-        el("span", { class: "meta", text: ` ${s.path} · ${s.answered} of ${s.questions} answered` }))))));
-  }
   return out;
 }
 
@@ -541,8 +536,32 @@ async function route() {
   else if ((m = path.match(/^\/p\/([^/]+)\/?$/))) parts = await projectPage(m[1]);
   else if ((m = path.match(/^\/q\/(q[0-9]+)\/?$/))) parts = await singlePage(m[1]);
   else parts = [el("p", { class: "err", text: "Unknown page" })];
-  main.replaceChildren(...parts.filter(Boolean));
-  requestAnimationFrame(showViewWhole);
+  // Workspace (James, 2026-12-02: "I'd like image to take the full axis of the shorter axis, and controls fit in on
+  // the longer axis. That would eliminate all page scrolling"): a question with an image view puts that view in a
+  // square on the short axis and everything else in a side panel that scrolls on its own; the page never scrolls.
+  const holder = el("div", {}, ...parts.filter(Boolean));
+  const viewer = /^\/(next|q\/)/.test(path) ? holder.querySelector("[data-viewer]") : null;
+  document.body.classList.toggle("workspace", !!viewer);
+  if (viewer) {
+    const view = el("div", { class: "ws-view" }), side = el("div", { class: "ws-side" });
+    view.append(viewer);
+    side.append(...holder.childNodes);
+    // the prompt and the controls first; the goal, subject, description and help fold into "About" under the note
+    const card = side.querySelector(".card"), goal = side.querySelector(".goal");
+    const desc = card && card.querySelector(".q-desc");
+    if (card) {
+      const first = desc ? desc.textContent.split(/(?<=[.!?])\s/)[0].slice(0, 140) : "";
+      const about = el("details", { class: "about", open: "" }, el("summary", { text: "About: " + first }));
+      about.append(...[goal, ...card.querySelectorAll(".q-about")].filter(Boolean));
+      const status = card.querySelector(".status");
+      status.after(about);
+    }
+    main.replaceChildren(view, side);
+    requestAnimationFrame(() => { setHeaderHeight(); if (viewer.refit) viewer.refit(); dispatchEvent(new Event("resize")); });
+  } else {
+    main.replaceChildren(...holder.childNodes);
+    requestAnimationFrame(showViewWhole);
+  }
   await renderNav().catch(e => navEl.replaceChildren(el("p", { class: "err", text: "Questions list failed: " + e.message })));
 }
 

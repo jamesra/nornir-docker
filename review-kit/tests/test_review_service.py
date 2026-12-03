@@ -247,6 +247,21 @@ def test_feed_filters_by_section_and_transform(store):
     assert store.answers_since(0, transform_kind="stos")["answers"] == []
 
 
+def test_applied_mark_and_feed_context(store):
+    """An owner marks an answer applied; a newer answer makes the mark stale. context=1 adds the payload."""
+    [a] = store.submit([overlap(store)])
+    with pytest.raises(Invalid):
+        store.mark_applied(qid_int(a), {"by": "RC2"})  # nothing to apply yet
+    store.answer(qid_int(a), {"answer": "no overlap"})
+    store.mark_applied(qid_int(a), {"by": "RC2", "note": "left out"})
+    q = store.question(qid_int(a))
+    assert (q["applied"]["by"], q["applied"]["note"], q["applied"]["stale"]) == ("RC2", "left out", False)
+    store.answer(qid_int(a), {"answer": "unsure", "note": "look again", "data": {"transform": {"translate": [1, 2]}}})
+    assert store.question(qid_int(a))["applied"]["stale"] is True
+    assert "payload" not in store.answers_since(0)["answers"][0]
+    assert store.answers_since(0, context=True)["answers"][0]["payload"]["a"]["image"] == "a"
+
+
 def test_withdraw_and_answer_do_not_overwrite_each_other(store):
     [a, b] = store.submit([overlap(store), overlap(store)])
     store.answer(qid_int(a), {"answer": "no overlap"})
