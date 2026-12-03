@@ -180,4 +180,6 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
 3. Read the results over http:
    - answers: http://rogue1.codepharm.net/_nornir_work/review-relay/<batch>.json;
    - import errors: `<batch>.error.txt` in the same folder.
-4. To withdraw questions, write `withdraw.json` (`["q000123", ...]`) in the batch folder.
+4. To withdraw questions, write `withdraw.json` (`["q000123", ...]`) in the batch folder. To mark answers applied
+   (as `POST /api/questions/<id>/applied`), write `{"withdraw": [...], "applied": {"by": "<session>", "ids": [...],
+   "note": "..."}}` instead; the answers file then shows each question's `applied`.

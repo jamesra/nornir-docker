@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -443,6 +444,12 @@ def test_relay_import_answers_and_errors(store, tmp_path):
         assert out["questions"][q["id"]]["latest"]["note"] == "go"
         r.import_once()  # nothing new: no second import
         assert len(store.find(batch="b1")) == 1
+        # an agent that only reaches the relay marks its answer applied through withdraw.json
+        (inbox / "b1" / "withdraw.json").write_text(json.dumps({"withdraw": [], "applied": {"by": "RC3", "ids": [q["id"]]}}))
+        os.utime(inbox / "b1" / "withdraw.json", (time.time() + 120, time.time() + 120))  # a new listing stamp
+        r.import_once()
+        assert store.question(qid_int(q["id"]))["applied"]["by"] == "RC3"
+        assert json.loads((outbox / "b1.json").read_text())["questions"][q["id"]]["applied"]["by"] == "RC3"
     finally:
         httpd.shutdown()
 

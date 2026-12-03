@@ -176,10 +176,19 @@ class Relay:
             os.remove(error_file)
 
     def _withdraw(self, name: str, base: str, withdraw_stamp: str) -> None:
+        """withdraw.json: a list of ids to withdraw, or {"withdraw"?: [ids], "applied"?: {"by", "ids", "note"?}};
+        "applied" marks answers acted on (POST .../applied) for agents that only reach the relay."""
         try:
             ids = json.loads(_get(base + "withdraw.json"))
+            applied = {}
             if isinstance(ids, dict):
+                applied = ids.get("applied") or {}
                 ids = ids.get("withdraw", [])
+            for qid in applied.get("ids", []) if isinstance(applied, dict) else []:
+                try:
+                    self.store.mark_applied(qid_int(qid), {"by": applied.get("by", ""), "note": applied.get("note")})
+                except (Invalid, NotFound) as e:
+                    self.log(f"relay: applied {qid} in {name}: {e}")
             for qid in ids:
                 try:
                     self.store.set_status(qid_int(qid), "withdrawn")
@@ -204,8 +213,11 @@ class Relay:
                     continue  # cleaned up after its answer was final here
                 newest = max([newest] + [a["cursor"] for a in q["answers"]])
                 questions[qid] = {"status": q["status"], "dispatcher_item": q.get("dispatcher_item"),
-                                  "prompt": q["prompt"], "latest": q["latest"], "answers": q["answers"]}
-            marker = newest * 10 + sum(q["status"] != "open" for q in questions.values())
+                                  "prompt": q["prompt"], "latest": q["latest"], "answers": q["answers"],
+                                  "applied": q.get("applied")}
+            # rewrite when an answer, a status or an applied mark changes
+            marker = (newest * 1_000_000 + sum(q["status"] != "open" for q in questions.values()) * 1000
+                      + sum(bool(q["applied"]) for q in questions.values()))
             if marker == row["answers_written"] or not questions:
                 continue
             self._write(f"{row['batch']}.json", json.dumps({"batch": row["batch"], "updated": stamp(),
