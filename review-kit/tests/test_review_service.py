@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import functools
+import http.client
 import http.server
 import json
 import os
@@ -453,6 +454,38 @@ def test_relay_import_answers_and_errors(store, tmp_path):
         r.import_once()
         assert store.question(qid_int(q["id"]))["applied"]["by"] == "RC3"
         assert json.loads((outbox / "b1.json").read_text())["questions"][q["id"]]["applied"]["by"] == "RC3"
+    finally:
+        httpd.shutdown()
+
+
+def test_relay_retries_a_dropped_fetch_without_error_file(store, tmp_path, monkeypatch):
+    """storage2 dropping the connection is no refusal: no error.txt, and the next pass imports the same READY."""
+    inbox, outbox = tmp_path / "inbox", tmp_path / "out"
+    (inbox / "b1").mkdir(parents=True)
+    (inbox / "b1" / "batch.json").write_text(json.dumps([choose()]))
+    (inbox / "b1" / "READY").write_text("")
+    (inbox / "b2").mkdir()
+    (inbox / "b2" / "batch.json").write_text(json.dumps([{**choose(), "images": {"x": {"file": "gone.png"}}}]))
+    (inbox / "b2" / "READY").write_text("")
+    handler = functools.partial(_Index, directory=str(inbox))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    real_get, drops = relay_mod._get, {"n": 1}
+
+    def flaky_get(url, timeout=30.0):
+        if url.endswith("b1/batch.json") and drops["n"]:
+            drops["n"] -= 1
+            raise http.client.RemoteDisconnected("Remote end closed connection without response")
+        return real_get(url, timeout)
+
+    monkeypatch.setattr(relay_mod, "_get", flaky_get)
+    try:
+        r = relay_mod.Relay(store, f"http://127.0.0.1:{httpd.server_port}/", str(outbox), log=lambda m: None)
+        r.import_once()
+        assert store.find(batch="b1") == [] and not (outbox / "b1.error.txt").exists()
+        assert "gone.png" in (outbox / "b2.error.txt").read_text()  # a missing named file is still a refusal
+        r.import_once()
+        assert len(store.find(batch="b1")) == 1 and [e["batch"] for e in r.errors()] == ["b2"]
     finally:
         httpd.shutdown()
 

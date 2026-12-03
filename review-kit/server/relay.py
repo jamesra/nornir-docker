@@ -164,16 +164,28 @@ class Relay:
         try:
             batch = json.loads(_get(base + "batch.json"))
             ids = apply_batch(self.store, batch, lambda f: _get(base + urllib.parse.quote(f)), name)
+        except OSError as e:
+            if isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500:  # a file the batch names is missing
+                self._refuse(name, ready_stamp, Invalid(f"{e}: {urllib.parse.unquote(e.url.rsplit('/', 1)[-1])}"))
+                return
+            # storage2 dropped or timed out (RC3 r2, 2026-12-03): not the agent's fault; the row is left as it was,
+            # so the next pass retries the same READY
+            self.log(f"relay: batch {name}: fetch failed, retrying next pass: {e}")
+            return
         except Exception as e:  # noqa: BLE001 - any refusal must reach the agent (error.txt), or the batch retries forever
-            self.log(f"relay: batch {name} refused: {e}")
-            self._save_row(name, stamp=ready_stamp, error=str(e))
-            self._write(f"{name}.error.txt", f"{stamp()} import refused; fix and rewrite READY to retry:\n{e}\n")
+            self._refuse(name, ready_stamp, e)
             return
         self.log(f"relay: imported batch {name}: {len(ids)} questions")
         self._save_row(name, stamp=ready_stamp, imported=stamp(), ids=json.dumps(ids), error=None, answers_written=-1)
         error_file = os.path.join(self.outbox, f"{name}.error.txt")
         if os.path.exists(error_file):
             os.remove(error_file)
+
+    def _refuse(self, name: str, ready_stamp: str, e: Exception) -> None:
+        """Record a refused import and tell the agent in <batch>.error.txt; it retries only on a new READY."""
+        self.log(f"relay: batch {name} refused: {e}")
+        self._save_row(name, stamp=ready_stamp, error=str(e))
+        self._write(f"{name}.error.txt", f"{stamp()} import refused; fix and rewrite READY to retry:\n{e}\n")
 
     def _withdraw(self, name: str, base: str, withdraw_stamp: str) -> None:
         """withdraw.json: a list of ids to withdraw, or {"withdraw"?: [ids], "applied"?: {"by", "ids", "note"?}};
