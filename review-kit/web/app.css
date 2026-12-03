@@ -126,3 +126,8 @@ body.navshown #nav { display: block; position: fixed; inset: 52px 0 0 0; z-index
 .text, textarea, .status, .goal { max-width: 120ch; }
 :root { --view-h: max(240px, calc(100vh - var(--header-h, 56px) - 12px)); }
 @supports (height: 100dvh) { :root { --view-h: max(240px, calc(100dvh - var(--header-h, 56px) - 12px)); } }
+
+/* while an answer is being saved its buttons do nothing (no double posts) */
+.card.saving button[data-choice] { opacity: .6; pointer-events: none; }
+/* the note box and status line inside a full-screen placement */
+.placement:fullscreen textarea, .placement.overlay textarea { min-height: 3em; flex: 0 0 auto; }

@@ -108,7 +108,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(body).encode("utf-8"), "application/json")
 
     def _body(self, limit: int) -> bytes:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError as e:
+            raise Invalid("Content-Length is not a number") from e
         if length <= 0 or length > limit:
             raise Invalid(f"body empty or larger than {limit} bytes")
         return self.rfile.read(length)
@@ -184,8 +187,11 @@ class Handler(BaseHTTPRequestHandler):
         if m and not m.group(2):
             return self._json(200, store.question(qid_int(m.group(1))))
         if path == "/api/answers":
-            since = int(query.get("since", ["0"])[0])
-            limit = min(int(query.get("limit", ["500"])[0]), 5000)
+            try:
+                since = int(query.get("since", ["0"])[0])
+                limit = min(int(query.get("limit", ["500"])[0]), 5000)
+            except ValueError as e:
+                raise Invalid("since and limit are whole numbers (since: the cursor of the last call)") from e
             return self._json(200, store.answers_since(since, limit, **query_filters(query)))
         if path == "/api/volumes":
             return self._json(200, store.volumes())

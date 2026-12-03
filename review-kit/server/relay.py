@@ -28,7 +28,7 @@ LISTING_RE = re.compile(r'<a href="([^"?]+)">[^<]*</a>\s+(\d{1,2}-\w{3}-\d{4} \d
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,120}$")
 CONTENT_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
                  ".webp": "image/webp", ".svg": "image/svg+xml", ".pdf": "application/pdf", ".txt": "text/plain",
-                 ".json": "application/json"}
+                 ".json": "application/json", ".tif": "image/tiff", ".tiff": "image/tiff"}
 
 
 def named_entries(batch: dict, field: str) -> list[tuple[str, dict]]:
@@ -63,6 +63,8 @@ def apply_batch(store: Store, batch: object, read_file: Callable[[str], bytes] |
             raise Invalid("a question is a JSON object")
         if batch_name and "batch" not in q:
             q["batch"] = batch_name
+        if not isinstance(q.get("images") or {}, dict):
+            raise Invalid("'images' is an object {key: {url | blob | file}}")
         for key, ref in (q.get("images") or {}).items():
             if isinstance(ref, dict) and "file" in ref:
                 name = ref["file"]
@@ -162,7 +164,7 @@ class Relay:
         try:
             batch = json.loads(_get(base + "batch.json"))
             ids = apply_batch(self.store, batch, lambda f: _get(base + urllib.parse.quote(f)), name)
-        except (Invalid, NotFound, ValueError, OSError) as e:
+        except Exception as e:  # noqa: BLE001 - any refusal must reach the agent (error.txt), or the batch retries forever
             self.log(f"relay: batch {name} refused: {e}")
             self._save_row(name, stamp=ready_stamp, error=str(e))
             self._write(f"{name}.error.txt", f"{stamp()} import refused; fix and rewrite READY to retry:\n{e}\n")

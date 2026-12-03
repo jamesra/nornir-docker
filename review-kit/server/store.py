@@ -58,6 +58,18 @@ CREATE INDEX IF NOT EXISTS ix_a_qid ON answers(qid);
 TILE_ITEM_RE = re.compile(r"^tile (\d+)$")
 
 
+def feed_match(q: dict, key: str, value: Any) -> bool:
+    """Whether a question passes one /api/answers filter (the filters of find())."""
+    subject = q["subject"]
+    if key == "volume":
+        return subject["volume"] == str(value)
+    if key == "section":
+        return int(value) in (subject.get("sections") or [])
+    if key in ("transform_kind", "transform_name"):
+        return str((subject.get("transform") or {}).get(key.split("_")[1])) == str(value)
+    return str(q.get(key)) == str(value)
+
+
 def tile_items(q: dict) -> set[str]:
     """The "tile N" items of a question's subject (normalized to "tile N")."""
     out = set()
@@ -383,21 +395,25 @@ class Store:
                 out.add(m.group(1))
         return out
 
-    def _covered(self, q: dict, n: int) -> tuple[list[int], dict[str, list[str]]]:
-        """Older open questions of q's project and sections that name tiles q also names.
+    def _covered(self, q: dict, before: int) -> tuple[list[int], dict[str, list[str]]]:
+        """Older open questions of q's project, volume, type, owner and sections that name tiles q also names.
 
         RC2 (2026-12-02, q000168): James answered tile questions that a newer question about the same tiles already
         covered. An older question whose every "tile N" item is in q's items is superseded by q; one that shares only
-        some is returned as an overlap for the submitter to resolve.
+        some is returned as an overlap for the submitter to resolve. Only questions stored before this submit
+        (id < before) count, so the questions of one batch never supersede each other; a held new question
+        supersedes nothing (James would see neither until it is released); and another owner's or another type's
+        question is never closed behind its owner's back.
         """
         mine = tile_items(q)
         sections = q["subject"].get("sections", [])
-        if not mine or not sections:
+        if not mine or not sections or q.get("blocked_by"):
             return [], {}
         rows = self._db.execute(
             "SELECT DISTINCT q.id, q.doc FROM questions q JOIN question_sections s ON s.qid = q.id WHERE q.status='open'"
-            f" AND q.project=? AND q.id<? AND s.section IN ({','.join('?' * len(sections))})",
-            (q["project"], n, *sections)).fetchall()
+            " AND q.project=? AND q.volume=? AND q.type=? AND q.owner IS ? AND q.id<?"
+            f" AND s.section IN ({','.join('?' * len(sections))})",
+            (q["project"], q["subject"]["volume"], q["type"], q.get("owner"), before, *sections)).fetchall()
         covered, overlaps = [], {}
         for r in rows:
             theirs = tile_items(json.loads(r["doc"]))
@@ -423,6 +439,7 @@ class Store:
                 raise Invalid(f"question {i}: {e}") from e
         ids = []
         now = stamp()
+        first = None  # the first id of this submit: only questions before it can be superseded automatically
         with self._lock, self._db:
             for q, payload in zip(questions, checked, strict=True):
                 doc = {**q, "payload": payload}
@@ -435,6 +452,7 @@ class Store:
                      q.get("batch"), q.get("owner"), q.get("dispatcher_item"),
                      qid_int(q["parent"]) if "parent" in q else None, "open", now, now, json.dumps(doc)))
                 n = cur.lastrowid
+                first = first or n
                 for s in subject.get("sections", []):
                     self._db.execute("INSERT INTO question_sections VALUES (?,?)", (n, s))
                 blobs = {ref["blob"] for ref in q.get("images", {}).values() if "blob" in ref}
@@ -442,7 +460,7 @@ class Store:
                     blobs |= self._pyre_blobs(q["pyre"])
                 for b in sorted(blobs):
                     self._db.execute("INSERT INTO question_blobs VALUES (?,?)", (n, b))
-                covered, overlaps = self._covered(q, n)
+                covered, overlaps = self._covered(q, first)
                 old = sorted({qid_int(x) for x in superseded_ids(q)} | set(covered))
                 for o in old:
                     self._db.execute("UPDATE questions SET status='superseded', changed=? WHERE id=? AND status='open'",
@@ -552,10 +570,13 @@ class Store:
         now = stamp()
         status = row["status"] if spec.get("keeps_open") else "answered"
         with self._lock, self._db:
+            # the status may have changed since get_row (withdrawn or superseded by the agent meanwhile)
+            if not self._db.execute("UPDATE questions SET status=?, changed=? WHERE id=?"
+                                    " AND status NOT IN ('withdrawn', 'superseded')", (status, now, n)).rowcount:
+                raise Invalid(f"{qid_text(n)} was just withdrawn or superseded by the agent; it takes no answers")
             cur = self._db.execute("INSERT INTO answers (qid, answer, data, note, by_, at) VALUES (?,?,?,?,?,?)",
                                    (n, body["answer"], json.dumps(body["data"]) if "data" in body else None,
                                     note or None, body.get("by", "james"), now))
-            self._db.execute("UPDATE questions SET status=?, changed=? WHERE id=?", (status, now, n))
         q = self.question(n)
         if self.on_answer:
             self.on_answer(q, q["latest"])
@@ -582,8 +603,7 @@ class Store:
         for r in rows:
             cursor = r["id"]
             q = self.question(r["q"], history=False)
-            if any(v is not None and str(q.get(k) if k != "volume" else q["subject"]["volume"]) != str(v)
-                   for k, v in filters.items()):
+            if not all(v is None or feed_match(q, k, v) for k, v in filters.items()):
                 continue
             out.append({"id": q["id"], "type": q["type"], "project": q["project"], "subject": q["subject"],
                         "batch": q.get("batch"), "owner": q.get("owner"), "dispatcher_item": q.get("dispatcher_item"),
@@ -596,7 +616,9 @@ class Store:
         if row["status"] != "open":
             raise Invalid(f"{qid_text(n)} is {row['status']}")
         with self._lock, self._db:
-            self._db.execute("UPDATE questions SET status=?, changed=? WHERE id=?", (status, stamp(), n))
+            if not self._db.execute("UPDATE questions SET status=?, changed=? WHERE id=? AND status='open'",
+                                    (status, stamp(), n)).rowcount:
+                raise Invalid(f"{qid_text(n)} was answered meanwhile")
         return {"id": qid_text(n), "status": status}
 
     def release(self, n: int) -> dict:
@@ -634,14 +656,22 @@ class Store:
         return len(ids)
 
     def finalize(self, body: dict) -> dict:
-        """Remove every closed question about one transform (open ones stay)."""
-        volume, transform = body.get("volume"), body.get("transform") or {}
-        if not isinstance(volume, str) or not transform.get("kind") or not transform.get("name"):
-            raise Invalid("finalize needs 'volume' and 'transform': {'kind', 'name'}")
+        """Remove every closed question about one transform of the given sections (open ones stay).
+
+        Transform names repeat across sections (Grid.mosaic in every section), so the sections are required: [] for a
+        volume-wide transform. Only questions with exactly those sections are removed."""
+        volume, transform, sections = body.get("volume"), body.get("transform") or {}, body.get("sections")
+        if (not isinstance(volume, str) or not transform.get("kind") or not transform.get("name")
+                or not isinstance(sections, list) or not all(isinstance(x, int) for x in sections)):
+            raise Invalid("finalize needs 'volume', 'sections' ([] for volume-wide) and 'transform': {'kind', 'name'}")
+        want = sorted(sections)
         with self._lock:
             ids = [r["id"] for r in self._db.execute(
-                "SELECT id FROM questions WHERE volume=? AND transform_kind=? AND transform_name=? AND status!='open'",
-                (volume, transform["kind"], transform["name"]))]
+                "SELECT id, (SELECT group_concat(section) FROM (SELECT section FROM question_sections WHERE qid=q.id"
+                " ORDER BY section)) AS secs FROM questions q"
+                " WHERE volume=? AND transform_kind=? AND transform_name=? AND status!='open'",
+                (volume, transform["kind"], transform["name"]))
+                if [int(x) for x in (r["secs"] or "").split(",") if x] == want]
         return {"removed": self._remove(ids, f"finalized {transform['kind']} {transform['name']}")}
 
     def cleanup(self) -> int:

@@ -1,5 +1,6 @@
 import { lookBar } from "../look.js";
 import { undoStack } from "../undo.js";
+import { fullscreenToggle } from "../fullscreen.js";
 // layout_merge: move the layout's rigid fragments (pieces) relative to each other (James, 2026-12-02: when a tile fits
 // partly in each candidate place, the merge of the tiles underneath is wrong; fix that instead of choosing a place).
 // All pieces share one frame (schema/types/layout_merge.json): full-res px [y, x]; a piece's image origin sits at its
@@ -39,7 +40,8 @@ export async function view(q, ctx) {
     hiresState: null }));
   const byLabel = new Map(pieces.map(pc => [pc.label, pc]));
   const startOf = (pc, v) => ((v && v.offsets[pc.label]) || pc.start).slice();
-  const prev = ctx.latest && ctx.latest.answer === "placed" ? ctx.latest.data : null;
+  // the layout of the last answer that saved one (placed or unsure), so a note about it still matches
+  const prev = ctx.latest && ctx.latest.data && ctx.latest.data.pieces ? ctx.latest.data : null;
   let from = prev ? prev.from || null : null;
   const pos = new Map(pieces.map(pc => [pc.label, prev && prev.pieces[pc.label] ? prev.pieces[pc.label].slice() : startOf(pc)]));
   const base = () => new Map(pieces.map(pc => [pc.label, startOf(pc, versions.find(v => v.label === from))]));
@@ -76,8 +78,10 @@ export async function view(q, ctx) {
   const locked = set => [...set].some(l => byLabel.get(l).fixed);
   // Ctrl+Z / Ctrl+Y over moves, groups and removals (not selection).
   const undo = undoStack(
-    () => ({ pos: [...pos].map(([k, o]) => [k, o.slice()]), removed: [...removed], groups: [...new Set(groupOf.values())].map(g => g.slice()) }),
+    () => ({ pos: [...pos].map(([k, o]) => [k, o.slice()]), removed: [...removed], groups: [...new Set(groupOf.values())].map(g => g.slice()), from }),
     st => {
+      from = st.from;
+      if (startFrom) startFrom.value = from || "";
       st.pos.forEach(([k, o]) => pos.set(k, o.slice()));
       removed.clear(); st.removed.forEach(l => removed.add(l));
       groupOf.clear(); st.groups.forEach(g => g.forEach(l => groupOf.set(l, g)));
@@ -147,7 +151,7 @@ export async function view(q, ctx) {
       ? (sel.length > 1 ? `selected ${sel.join(", ")}${locked(sel) ? " (locked: holds a fixed piece)" : ""}; ` : "") +
         `${selected} at y ${Math.round(pos.get(selected)[0])}, x ${Math.round(pos.get(selected)[1])} full-res px` +
         (moved.length ? ` · moved: ${moved.join(", ")}` : "")
-      : "all pieces are fixed") + (removed.size ? ` · removed: ${[...removed].join(", ")}` : "") +
+      : (pieces.every(pc => pc.fixed) ? "all pieces are fixed" : "nothing selected: click a piece")) + (removed.size ? ` · removed: ${[...removed].join(", ")}` : "") +
       (groups.length ? ` · groups: ${groups.map(g => "[" + g.join(", ") + (locked(g) ? ", locked" : "") + "]").join(" ")}` : "");
     const allRemoved = sel.length > 0 && sel.every(l => removed.has(l));
     removeBtn.classList.toggle("toggled", allRemoved);
@@ -355,15 +359,7 @@ export async function view(q, ctx) {
           return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: [...new Set(groupOf.values())] });
         } })));
   // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
-  const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");
-  const refit = () => requestAnimationFrame(() => { fullBtn.textContent = isFull() ? "Exit full screen" : "Full screen"; fit(); });
-  fullBtn.addEventListener("click", () => {
-    if (isFull()) {
-      if (document.fullscreenElement) document.exitFullscreen(); else { box.classList.remove("overlay"); refit(); }
-    } else if (box.requestFullscreen) box.requestFullscreen().catch(() => { box.classList.add("overlay"); refit(); });
-    else { box.classList.add("overlay"); refit(); }
-  });
-  document.addEventListener("fullscreenchange", refit);
+  fullscreenToggle(box, fullBtn, fit, ctx.footer);
   paint();
   requestAnimationFrame(fit);
   out.append(box);

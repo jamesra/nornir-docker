@@ -181,7 +181,7 @@ export async function view(q, ctx) {
     const placements = [];
     for (const [i, s] of seams.entries()) {
       const result = await new Promise(resolve => {
-        const seamCtx = { ...ctx, latest: null, answer: async (value, data) => { resolve({ value, data }); return { status: "open" }; } };
+        const seamCtx = { ...ctx, embedded: true, latest: null, answer: async (value, data) => { resolve({ value, data }); return { status: "open" }; } };
         overlap.view({ ...q, payload: { allow: ["translate"], a: s.a, b: s.b, ...(s.start ? { start: s.start } : {}) } }, seamCtx)
           .then(v => {
             placeBox.replaceChildren(el("h3", { text: `Place the tiles of seam ${s.label} (${i + 1} of ${seams.length})` }), v);
@@ -201,7 +201,9 @@ export async function view(q, ctx) {
     if (value === "none fits" && p.place) {
       const overlap = await import("./image_overlap.js");
       placeBox.replaceChildren(el("h3", { text: "Place the tile yourself" }),
-        await overlap.view({ ...q, payload: { allow: ["translate"], ...p.place } }, ctx));
+        await overlap.view({ ...q, payload: { allow: ["translate"], ...p.place } },
+          // only "Save placement" here; restore his last own placement, never another answer's data
+          { ...ctx, embedded: true, latest: chosen === "placed" ? ctx.latest : null }));
       placeBox.scrollIntoView({ behavior: "smooth" });
       return;
     }

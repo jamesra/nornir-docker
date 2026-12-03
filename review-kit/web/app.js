@@ -200,6 +200,9 @@ function describeAnswer(a) {
   if (a.data && a.data.frames) text += ` (${a.data.frames.map(f => (f === "a" ? "magenta" : "green")).join(" and ")})`;
   if (a.data && a.data.stos) text += ` (.stos from ${a.data.via === "drop" ? "a dropped file" : "Pyre"})`;
   if (a.data && a.data.point) text += ` at y ${Math.round(a.data.point[0])}, x ${Math.round(a.data.point[1])} in ${a.data.frame}`;
+  // what went with it, so he sees that the marks, removals and groups were saved
+  const n = (k, one, many) => { const c = a.data && Array.isArray(a.data[k]) ? a.data[k].length : 0; return c ? `, ${c} ${c === 1 ? one : many}` : ""; };
+  text += n("marks", "mark", "marks") + n("removed", "removed", "removed") + n("groups", "group", "groups");
   return `${text} · ${a.at}${a.note ? " · note: " + a.note : ""}`;
 }
 
@@ -248,6 +251,8 @@ function ctxFor(q, shell) {
     // Post an answer with the note box text; resolves to the server reply. data is the type's answer data.
     answer: (value, data) => shell ? shell.answer(value, data) : Promise.reject(new Error("read-only")),
     note: () => shell ? shell.noteBox.value.trim() : "",
+    // the note box and status line: a full-screen view borrows them so they stay visible
+    footer: shell ? [shell.noteBox, shell.status] : null,
   };
 }
 
@@ -288,20 +293,24 @@ async function questionPage(q, opts) {
   const status = el("p", { class: "status" });
   const noteBox = el("textarea", { placeholder: "Note (kept word for word; a condition, a new instruction, anything)" });
   if (q.latest && q.latest.note) noteBox.value = q.latest.note;
+  let saving = false;  // one answer at a time: a double tap must not post twice
   const shell = {
-    noteBox,
+    noteBox, status,
     async answer(value, data) {
+      if (saving) return null;
       const def = allowedAnswers(q).find(a => a.value === value) || {};
       const body = { answer: value };
       if (data) body.data = data;
       if (noteBox.value.trim()) body.note = noteBox.value.trim();
       if (def.requires_note && !body.note) {
         status.className = "status err";
-        status.textContent = `"${def.label || value}" needs a note: write it above, then press again.`;
+        status.textContent = `"${def.label || value}" needs a note: write it in the note box, then press again.`;
         noteBox.focus();
         return null;
       }
       status.className = "status"; status.textContent = "saving…";
+      saving = true;
+      card.classList.add("saving");
       try {
         const r = await api(`/api/questions/${q.id}/answer`, body);
         status.className = "status ok";
@@ -316,6 +325,9 @@ async function questionPage(q, opts) {
       } catch (e) {
         status.className = "status err"; status.textContent = "NOT saved: " + e.message;
         throw e;
+      } finally {
+        saving = false;
+        card.classList.remove("saving");
       }
     },
   };
@@ -331,7 +343,7 @@ async function questionPage(q, opts) {
     richText(q.description),
     el("details", {}, el("summary", { text: `How to answer: ${t.title}` }), richText(t.description || "")),
     q.pyre ? pyreBox(q, { status }) : null, view, noteBox, status);
-  if (q.held) card.append(el("p", { class: "err", text: "Held: " + q.blocked_by.text }));
+  if (q.held) card.append(el("p", { class: "err", text: "Held: " + ((q.blocked_by && q.blocked_by.text) || "until the agent releases it") }));
   if (q.status === "withdrawn" || q.status === "superseded") card.append(el("p", { class: "err", text: `The agent ${q.status} this question.` }));
   if (q.latest) { status.className = "status ok"; status.textContent = `${q.status}: ${describeAnswer(q.latest)}`; }
   if (q.parent) card.append(el("p", { class: "meta" }, "Follow-up to ", el("a", { href: `/q/${q.parent}`, text: q.parent })));

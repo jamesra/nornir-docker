@@ -197,6 +197,22 @@ def test_newer_question_covering_the_same_tiles_supersedes_older(store):
     [late] = store.submit([tiles(929, 931)], report)
     assert status(region) == "open" and report["overlaps"] == {late: {region: ["tile 929"]}}
 
+
+def test_auto_supersede_stays_within_owner_type_and_earlier_submits(store):
+    """RC2 825 (2026-12-02): regions of one batch superseded each other; another owner's question is not ours."""
+    def tiles(*ts, **extra):
+        q = overlap(store, **extra)
+        q["subject"] = {**q["subject"], "items": [f"tile {t}" for t in ts]}
+        return q
+    [small, big] = store.submit([tiles(1, owner="RC2"), tiles(1, 2, owner="RC2")])
+    status = lambda q: store.question(qid_int(q))["status"]
+    assert status(small) == "open"  # same submit: both stay
+    [theirs] = store.submit([tiles(5, owner="RC3")])
+    store.submit([tiles(1, 2, owner="RC2", blocked_by={"text": "later"})])
+    assert status(small) == status(big) == "open"
+    store.submit([tiles(1, 2, 5, owner="RC2")])
+    assert (status(small), status(big), status(theirs)) == ("superseded", "superseded", "open")
+
 def test_held_until_released_or_blocker_answered(store):
     [blocker] = store.submit([choose()])
     [by_q, by_text] = store.submit([choose(blocked_by={"text": "after 204", "question": blocker}),
@@ -221,6 +237,27 @@ def test_feed_cross_references_and_cursor(store):
     assert store.answers_since(0, batch="b2")["answers"][0]["id"] == j
 
 
+def test_feed_filters_by_section_and_transform(store):
+    """section and transform_* are not top-level question fields; they used to drop every answer."""
+    [a] = store.submit([overlap(store)])
+    store.answer(qid_int(a), {"answer": "no overlap"})
+    assert [x["id"] for x in store.answers_since(0, section=11)["answers"]] == [a]
+    assert store.answers_since(0, section=12)["answers"] == []
+    assert [x["id"] for x in store.answers_since(0, transform_kind="mosaic", transform_name="Grid.mosaic")["answers"]] == [a]
+    assert store.answers_since(0, transform_kind="stos")["answers"] == []
+
+
+def test_withdraw_and_answer_do_not_overwrite_each_other(store):
+    [a, b] = store.submit([overlap(store), overlap(store)])
+    store.answer(qid_int(a), {"answer": "no overlap"})
+    with pytest.raises(Invalid):
+        store.set_status(qid_int(a), "withdrawn")
+    assert store.question(qid_int(a))["status"] == "answered"
+    store.set_status(qid_int(b), "withdrawn")
+    with pytest.raises(Invalid):
+        store.answer(qid_int(b), {"answer": "no overlap"})
+
+
 def test_generic_grouping_two_volumes_stos_and_volume_wide(store):
     store.put_project("rc1", {"title": "RC1 stos", "goal": "Register 226 to 225"})
     stos = {"volume": "RC1", "sections": [226, 225], "transform": {"kind": "stos", "name": "226-225.stos"}}
@@ -234,12 +271,16 @@ def test_generic_grouping_two_volumes_stos_and_volume_wide(store):
 
 def test_finalize_only_matching_closed(store):
     other = overlap(store, subject={"volume": "RC2", "sections": [12], "transform": {"kind": "mosaic", "name": "Other.mosaic"}})
-    [a, b, c] = store.submit([overlap(store), overlap(store), other])
-    store.answer(qid_int(a), {"answer": "no overlap"})
-    store.answer(qid_int(c), {"answer": "no overlap"})
-    r = store.finalize({"volume": "RC2", "transform": {"kind": "mosaic", "name": "Grid.mosaic"}})
+    # the same mosaic name in another section (Grid.mosaic is in every section) must survive
+    same_name = overlap(store, subject={"volume": "RC2", "sections": [12], "transform": {"kind": "mosaic", "name": "Grid.mosaic"}})
+    [a, b, c, d] = store.submit([overlap(store), overlap(store), other, same_name])
+    for x in (a, c, d):
+        store.answer(qid_int(x), {"answer": "no overlap"})
+    with pytest.raises(Invalid):
+        store.finalize({"volume": "RC2", "transform": {"kind": "mosaic", "name": "Grid.mosaic"}})
+    r = store.finalize({"volume": "RC2", "sections": [11], "transform": {"kind": "mosaic", "name": "Grid.mosaic"}})
     assert r == {"removed": 1}
-    assert sorted(q["id"] for q in store.find()) == [b, c]
+    assert sorted(q["id"] for q in store.find()) == [b, c, d]
     archive = os.listdir(os.path.join(store.data_dir, "archive"))
     assert len(archive) == 1
 

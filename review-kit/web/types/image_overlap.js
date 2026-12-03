@@ -1,5 +1,6 @@
 import { lookBar } from "../look.js";
 import { undoStack } from "../undo.js";
+import { fullscreenToggle } from "../fullscreen.js";
 // image_overlap: drag image B (orange) onto image A (blue); rotation too when payload.allow has "rotate".
 // Versions (other placements to judge) show as flicker or one view per version, with "<label> is right" buttons.
 // Transform convention (schema/types/image_overlap.json): B's image in A's image frame, full-res px [dy, dx];
@@ -69,16 +70,18 @@ export async function view(q, ctx) {
     out.append(el("p", { class: "bar" }, el("a", { class: "pyre", href: "pyre://open?stos=" + encodeURIComponent(p.pyre_stos),
       text: "Open in Pyre", title: p.pyre_stos }), el("span", { class: "meta", text: " " + p.pyre_stos })));
   }
-  if ((p.versions || []).length) out.append(versionsView(q, ctx, imgA, imgB, sizes, hires));
-  out.append(placementView(q, ctx, imgA, imgB, sizes, hires));
+  const shared = { withMarks: d => d };  // the placement view's seam marks also go with the version answers
+  if ((p.versions || []).length) out.append(versionsView(q, ctx, imgA, imgB, sizes, hires, shared));
+  out.append(placementView(q, ctx, imgA, imgB, sizes, hires, shared));
   return out;
 }
 
-function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
+function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   const { el } = ctx;
   const p = q.payload;
   const rotatable = (p.allow || []).includes("rotate");
-  const prev = ctx.latest && ctx.latest.answer === "placed" ? ctx.latest.data.transform : null;
+  // where B was at the last answer that saved one (placed, unsure, remove), so a note about it still matches
+  const prev = ctx.latest && ctx.latest.data && ctx.latest.data.transform ? ctx.latest.data.transform : null;
   const initial = () => (p.start || (p.versions && p.versions[0] && p.versions[0].transform) || { translate: [0, Math.round(aw * 0.9)] });
   let off = (prev || initial()).translate.slice(), rot = +((prev || initial()).rotate || 0);
   const r = Math.hypot(bw, bh) / 2;
@@ -103,7 +106,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   let z = 0;
   // Bad seams (James, 2026-12-02, q000451: "a way to mark bad seams in these questions too"): in mark mode a tap adds
   // a red ring at that point of A's frame (full-res [y, x]); every answer carries the marks (data.marks).
-  const marks = ((ctx.latest && ctx.latest.data && ctx.latest.data.marks) || []).map(m => m.slice());
+  const marks = ((ctx.latest && ctx.latest.data && ctx.latest.data.marks) || []).filter(Array.isArray).map(m => m.slice());
   let marking = false;
   const markEls = [];
   function drawMarks() {
@@ -113,14 +116,24 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
     marks.forEach(([my, mx], i) => Object.assign(markEls[i].style, { left: (mx - x0) * z - rr + "px", top: (my - y0) * z - rr + "px", width: 2 * rr + "px", height: 2 * rr + "px" }));
     markCount.textContent = marks.length ? `${marks.length} bad seam${marks.length === 1 ? "" : "s"} marked` : "";
   }
+  // A tap marks; a press that moves (scrolling the stage on a phone) does not.
+  let tap = null;
   stage.addEventListener("pointerdown", e => {
     if (!marking || e.button !== 0) return;
-    e.preventDefault(); e.stopPropagation();
+    e.stopPropagation();  // B does not move while marking
+    tap = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }, true);
+  stage.addEventListener("pointerup", e => {
+    if (!tap || e.pointerId !== tap.id) return;
+    const moved = Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8;
+    tap = null;
+    if (!marking || moved) return;
     const wr = world.getBoundingClientRect();
     undo.push();
     marks.push([Math.round((e.clientY - wr.top) / z + y0), Math.round((e.clientX - wr.left) / z + x0)]);
     drawMarks();
   }, true);
+  stage.addEventListener("pointercancel", () => { tap = null; }, true);
   const markCount = el("span", { class: "muted" });
   const markBtn = el("button", { type: "button", text: "Mark bad seams: tap them",
     title: "While on, taps put a red ring on a bad seam instead of moving B; the marks go with whatever you answer",
@@ -131,6 +144,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   const undo = undoStack(() => ({ off: off.slice(), rot, marks: marks.map(m => m.slice()) }),
     st => { off = st.off.slice(); rot = st.rot; marks.length = 0; st.marks.forEach(m => marks.push(m.slice())); layout(); },
     () => !!box && box.isConnected);
+  // Removal is not undone downstream ("not asked again"): one confirm.
+  const confirmRemove = () => window.confirm(`Leave ${tileCount(q, "b") > 1 ? "these green tiles" : "this green tile"} out of the mosaic for good?`);
   const withMarks = data => (marks.length ? { ...(data || {}), marks: marks.map(m => m.slice()) } : data);
 
   function layout() {
@@ -278,27 +293,20 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
     el("div", { class: "bar" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save placement",
         onclick: () => ctx.answer("placed", withMarks({ transform: transform(), precision: precision() })) }),
-      el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap", withMarks(undefined)) }),
-      el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", title: "Saves where B is now too, so the agent (or your note) can refer to it",
+      ctx.embedded ? null : el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap", withMarks(undefined)) }),
+      ctx.embedded ? null : el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", title: "Saves where B is now too, so the agent (or your note) can refer to it",
         onclick: () => ctx.answer("unsure", withMarks({ transform: transform(), precision: precision() })) }),
       // James (2026-12-02, q000565): "I recommend removing green tile from the mosaic. That should be an answer option".
-      el("button", { type: "button", "data-choice": "remove", class: "danger" + (chosen === "remove" ? " chosen" : ""),
+      ctx.embedded ? null : el("button", { type: "button", "data-choice": "remove", class: "danger" + (chosen === "remove" ? " chosen" : ""),
         text: tileCount(q, "b") > 1 ? "Remove green tiles from the mosaic" : "Remove green tile from the mosaic",
         title: "Leave B's tiles out of the mosaic (damaged, or not worth placing); saves where B is now too",
-        onclick: () => ctx.answer("remove", withMarks({ transform: transform(), precision: precision() })) })),
-    el("div", { class: "bar" }, markBtn, clearMarksBtn, markCount),
-    notAlignedBar(q, ctx, withMarks));
+        onclick: () => confirmRemove() && ctx.answer("remove", withMarks({ transform: transform(), precision: precision() })) })),
+    ctx.embedded ? null : el("div", { class: "bar" }, markBtn, clearMarksBtn, markCount),
+    ctx.embedded ? null : notAlignedBar(q, ctx, withMarks));
+  shared.withMarks = withMarks;
   // Full screen: the placement box fills the screen (CSS .placement:fullscreen) and refits; falls back to a
   // fixed overlay where the Fullscreen API is missing (iPhone Safari).
-  const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");
-  fullBtn.addEventListener("click", () => {
-    if (isFull()) {
-      if (document.fullscreenElement) document.exitFullscreen(); else { box.classList.remove("overlay"); refit(); }
-    } else if (box.requestFullscreen) box.requestFullscreen().catch(() => { box.classList.add("overlay"); refit(); });
-    else { box.classList.add("overlay"); refit(); }
-  });
-  const refit = () => requestAnimationFrame(() => { fullBtn.textContent = isFull() ? "Exit full screen" : "Full screen"; fit(); });
-  document.addEventListener("fullscreenchange", refit);
+  fullscreenToggle(box, fullBtn, fit, ctx.footer);
   requestAnimationFrame(fit);
   return box;
 }
@@ -378,7 +386,7 @@ function canvasPx(holder, n) {
   return Math.max(1000, Math.min(2400, Math.round(w)));
 }
 
-function versionsView(q, ctx, imgA, imgB, sizes, hires) {
+function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
   const { el } = ctx;
   const versions = q.payload.versions;
   const reg = region(versions, sizes);
@@ -413,10 +421,10 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires) {
   const latest = ctx.latest;
   const pick = versions.map(v => el("button", {
     type: "button", "data-choice": "version", "data-label": v.label, class: latest && latest.answer === "version" && latest.data.label === v.label ? "chosen" : null,
-    text: `${v.label} is right`, onclick: () => ctx.answer("version", { label: v.label }),
+    text: `${v.label} is right`, onclick: () => ctx.answer("version", shared.withMarks({ label: v.label })),
   }));
   pick.push(el("button", { type: "button", "data-choice": "all wrong", class: latest && latest.answer === "all wrong" ? "chosen" : null,
-    text: "All versions wrong", onclick: () => ctx.answer("all wrong") }));
+    text: "All versions wrong", onclick: () => ctx.answer("all wrong", shared.withMarks(undefined)) }));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
     el("div", { class: "bar" }, showButtons, el("label", {}, "Draw", drawSel), el("label", {}, "Frame time", speed)),
     lookBar(el, () => [holder]), holder, el("div", { class: "bar" }, pick));
