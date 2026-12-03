@@ -241,7 +241,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   const fullBtn = el("button", { type: "button", text: "Full screen" });
   box = el("div", { class: "placement" },
     el("h3", { text: "Place B (orange frame, green) on A (blue frame, magenta)" }), stage,
-    el("div", { class: "bar" }, readout), rotBar, scaleBar, lookBar(el, () => [world]),
+    el("div", { class: "bar" }, readout), rotBar, scaleBar, lookBar(el, () => [world], () => [[imA, [imgA]], [imB, [imgB]]]),
     el("div", { class: "bar" },
       colourBtn, el("label", {}, "B opacity", opacity), hide,
       ...zs.zoomButtons(el), fullBtn,
@@ -385,7 +385,7 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
     text: "All versions wrong", onclick: () => ctx.answer("all wrong", shared.withMarks(undefined)) }));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
     el("div", { class: "bar" }, showButtons, el("label", {}, "Draw", drawSel), el("label", {}, "Frame time", speed)),
-    lookBar(el, () => [holder]), holder, el("div", { class: "bar" }, pick));
+    lookBar(el, () => [holder], () => [[holder, [imgA, imgB]]]), holder, el("div", { class: "bar" }, pick));
   build();
   // Canvas px per full-res px vs the normal images' own resolution: load the finer images when they would show.
   requestAnimationFrame(() => {
