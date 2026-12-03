@@ -5,7 +5,7 @@
 // The view keeps z (its layout reads it); zoomStage changes it through setZ and then calls layout().
 // fitBox is the full-res box fit() shows whole, centred. stage.refit = fit, for the page (workspace layout).
 
-export function zoomStage(stage, { origin, getZ, setZ, layout, fitBox }) {
+export function zoomStage(stage, { origin, getZ, setZ, layout, fitBox, rightPan = false }) {
   const abort = new AbortController();
   const signal = abort.signal;
   function centreOn(fy, fx) {
@@ -43,9 +43,11 @@ export function zoomStage(stage, { origin, getZ, setZ, layout, fitBox }) {
   }, { passive: false, signal });
 
   // Middle button (James, 2026-12-02): drag pans the whole view, the frames and everything in them together.
+  // rightPan: the right button pans too, as in Pyre (section-pair views), with no context menu on the stage.
   let pan = null;
+  if (rightPan) stage.addEventListener("contextmenu", e => e.preventDefault(), { signal });
   stage.addEventListener("pointerdown", e => {
-    if (e.button !== 1) return;
+    if (e.button !== 1 && !(rightPan && e.button === 2)) return;
     e.preventDefault(); e.stopPropagation();
     stage.setPointerCapture(e.pointerId);
     pan = { id: e.pointerId, x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };

@@ -48,10 +48,14 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   const { el } = ctx;
   const p = q.payload;
   const rotatable = (p.allow || []).includes("rotate");
+  // Scale (James, 2026-12-03, q000321: "buttons to adjust scale"): on section-pair (stos) questions, or where allow
+  // has "scale". B is scaled about its centre, like the rotation (transform_convention), so the answer maps onto
+  // nornir_imageregistration's CenteredSimilarity2DTransform (review_kit/similarity.py), which Pyre also edits.
+  const scalable = (p.allow || []).includes("scale") || (q.subject && q.subject.transform && q.subject.transform.kind === "stos");
   // where B was at the last answer that saved one (placed, unsure, remove), so a note about it still matches
   const prev = ctx.latest && ctx.latest.data && ctx.latest.data.transform ? ctx.latest.data.transform : null;
   const initial = () => (p.start || (p.versions && p.versions[0] && p.versions[0].transform) || { translate: [0, Math.round(aw * 0.9)] });
-  let off = (prev || initial()).translate.slice(), rot = +((prev || initial()).rotate || 0);
+  let off = (prev || initial()).translate.slice(), rot = +((prev || initial()).rotate || 0), scl = +((prev || initial()).scale || 1);
   const r = Math.hypot(bw, bh) / 2;
   const x0 = Math.min(-r * 2.2, off[1] - 0.2 * bw), x1 = Math.max(aw + r * 0.2, off[1] + 2.2 * r);
   const y0 = Math.min(-r * 2.2, off[0] - 0.2 * bh), y1 = Math.max(ah + r * 0.2, off[0] + 2.2 * r);
@@ -109,8 +113,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   const clearMarksBtn = el("button", { type: "button", text: "Clear marks", onclick: () => { if (marks.length) undo.push(); marks.length = 0; drawMarks(); } });
   // Ctrl+Z / Ctrl+Y over B's moves and turns and the seam marks (box: the placement box, made below).
   let box = null;
-  const undo = undoStack(() => ({ off: off.slice(), rot, marks: marks.map(m => m.slice()) }),
-    st => { off = st.off.slice(); rot = st.rot; marks.length = 0; st.marks.forEach(m => marks.push(m.slice())); layout(); },
+  const undo = undoStack(() => ({ off: off.slice(), rot, scl, marks: marks.map(m => m.slice()) }),
+    st => { off = st.off.slice(); rot = st.rot; scl = st.scl; marks.length = 0; st.marks.forEach(m => marks.push(m.slice())); layout(); },
     () => !!box && box.isConnected);
   // Removal is not undone downstream ("not asked again"): one confirm.
   const confirmRemove = () => window.confirm(`Leave ${tileCount(q, "b") > 1 ? "these green tiles" : "this green tile"} out of the mosaic for good?`);
@@ -121,9 +125,9 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
     world.style.height = (y1 - y0) * z + "px";
     Object.assign(imA.style, { left: -x0 * z + "px", top: -y0 * z + "px", width: aw * z + "px", height: ah * z + "px" });
     Object.assign(imB.style, { left: (off[1] - x0) * z + "px", top: (off[0] - y0) * z + "px", width: bw * z + "px",
-      height: bh * z + "px", transform: `rotate(${-rot}deg)` });
+      height: bh * z + "px", transform: `rotate(${-rot}deg) scale(${scl})` });
     drawMarks();
-    readout.textContent = `B at dy ${Math.round(off[0])}, dx ${Math.round(off[1])}` + (rotatable ? `, ${rot.toFixed(2)}°` : "") + " full-res px";
+    readout.textContent = `B at dy ${Math.round(off[0])}, dx ${Math.round(off[1])}` + (rotatable ? `, ${rot.toFixed(2)}°` : "") + (scalable ? `, scale ${scl.toFixed(4)}` : "") + " full-res px";
     if (rotSlider) rotSlider.value = String(rot);
     upgrade();
   }
@@ -141,7 +145,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   function fitBox() {
     // B turns about its centre, so use its rotated extent.
     const t = rot * Math.PI / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
-    const hx = (c * bw + s * bh) / 2, hy = (s * bw + c * bh) / 2, bcx = off[1] + bw / 2, bcy = off[0] + bh / 2;
+    const hx = scl * (c * bw + s * bh) / 2, hy = scl * (s * bw + c * bh) / 2, bcx = off[1] + bw / 2, bcy = off[0] + bh / 2;
     let ux0 = Math.min(0, bcx - hx), ux1 = Math.max(aw, bcx + hx), uy0 = Math.min(0, bcy - hy), uy1 = Math.max(ah, bcy + hy);
     // A piece on a much larger main body (James, 2026-12-02, q000464: "too much space ... crop the view a bit
     // tighter"): fit B with a margin of 15% of its size instead of all of A. Tile pairs (A about B's size) keep both whole.
@@ -152,16 +156,50 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
     }
     return [uy0, ux0, uy1, ux1];
   }
-  const zs = zoomStage(stage, { origin: () => [y0, x0], getZ: () => z, setZ: v => { z = v; }, layout, fitBox });
+  // Section pairs (stos) take Pyre's mouse and keys (James, 2026-12-03: "the same key and mouse shortcuts as pyre.
+  // Including where the rotation/scale is centered on the mouse"): left-drag anywhere moves B, right-drag pans,
+  // Ctrl+wheel turns B 4° a notch (Ctrl+Shift 0.25°), Shift+wheel scales B 2% a notch (Alt+Shift 0.5%), both about
+  // the point under the cursor, plain wheel zooms, arrows move B one B-image pixel (Shift ×5, Ctrl ×25, both ×125).
+  // Directions follow Pyre's model change: wheel up lowers Pyre's angle (raises rotate here) and shrinks B.
+  const pyre = scalable;
+  const zs = zoomStage(stage, { origin: () => [y0, x0], getZ: () => z, setZ: v => { z = v; }, layout, fitBox, rightPan: pyre });
   const fit = zs.fit;
+  // B is drawn as off + c + scl * R(rot) (p - c), c = B's centre, R counter-clockwise on screen (y down).
+  const rotYX = (deg, [y, x]) => { const t = deg * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t); return [cs * y - sn * x, sn * y + cs * x]; };
+  // Turn and scale B to rot2 and scl2 keeping B's point under A-frame point Q where it is (Pyre's pinned pivot).
+  function pinAbout([qy, qx], rot2, scl2) {
+    const cy = bh / 2, cx = bw / 2;
+    const [ly, lx] = rotYX(-rot, [(qy - off[0] - cy) / scl, (qx - off[1] - cx) / scl]);  // p - c in B's frame
+    const [my, mx] = rotYX(rot2, [ly * scl2, lx * scl2]);
+    rot = ((rot2 + 540) % 360) - 180; scl = scl2; off = [qy - cy - my, qx - cx - mx];
+    layout();
+  }
+  let wheelUndoAt = 0;
+  if (pyre) stage.addEventListener("wheel", e => {
+    const turn = e.ctrlKey && rotatable, grow = e.shiftKey && !e.ctrlKey;
+    if (!turn && !grow) return;  // plain wheel: zoomStage zooms
+    e.preventDefault(); e.stopPropagation();
+    const d = e.deltaY || e.deltaX;  // Shift+wheel arrives as deltaX on Windows
+    const notches = -d / (e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 1 / 3 : 100);
+    if (!notches) return;
+    if (e.timeStamp - wheelUndoAt > 600) undo.push();  // one undo step per wheel gesture
+    wheelUndoAt = e.timeStamp;
+    const wr = world.getBoundingClientRect(), q = [(e.clientY - wr.top) / z + y0, (e.clientX - wr.left) / z + x0];
+    if (turn) {
+      const deg = (e.shiftKey ? Math.abs(notches) / 2 : Math.abs(notches) * 2) ** 2;
+      pinAbout(q, rot + Math.sign(notches) * deg, scl);
+    } else {
+      pinAbout(q, rot, Math.max(0.2, Math.min(5, scl * (1 - notches / (e.altKey ? 200 : 50)))));
+    }
+  }, { capture: true, passive: false, signal: zs.signal });
 
   let dragFrom = null;
-  dragMove(imB, {
-    begin: e => { if (e.button !== 0) return false; dragFrom = off.slice(); return true; },
+  dragMove(pyre ? stage : imB, {
+    begin: e => { if (e.button !== 0 || marking) return false; dragFrom = off.slice(); return true; },
     move: (dy, dx) => { off = [dragFrom[0] + dy / z, dragFrom[1] + dx / z]; layout(); },
   }, undo, zs.signal);
-  function nudge(dy, dx) { const step = nudgeStep(z); undo.push(); off = [off[0] + dy * step, off[1] + dx * step]; layout(); }
-  arrowKeys(imB, nudge, zs.signal);
+  function nudge(dy, dx) { const step = pyre ? p.b.ds : nudgeStep(z); undo.push(); off = [off[0] + dy * step, off[1] + dx * step]; layout(); }
+  arrowKeys(imB, nudge, zs.signal, { pyre });
 
   const opacity = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1" });
   opacity.addEventListener("input", () => { imB.style.opacity = opacity.value; });
@@ -187,19 +225,27 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
       el("button", { type: "button", text: "⟲ 1°", onclick: () => turn(1) }), el("button", { type: "button", text: "⟲ 0.1°", onclick: () => turn(0.1) }),
       el("button", { type: "button", text: "⟳ 0.1°", onclick: () => turn(-0.1) }), el("button", { type: "button", text: "⟳ 1°", onclick: () => turn(-1) }));
   }
+  let scaleBar = null;
+  if (scalable) {
+    const grow = f => { undo.push(); scl = Math.max(0.2, Math.min(5, +(scl * f).toFixed(5))); layout(); };
+    scaleBar = el("div", { class: "bar" }, el("span", { class: "muted", text: "Scale B" }),
+      el("button", { type: "button", text: "− 1%", onclick: () => grow(1 / 1.01) }), el("button", { type: "button", text: "− 0.1%", onclick: () => grow(1 / 1.001) }),
+      el("button", { type: "button", text: "+ 0.1%", onclick: () => grow(1.001) }), el("button", { type: "button", text: "+ 1%", onclick: () => grow(1.01) }),
+      el("button", { type: "button", text: "Scale 1", onclick: () => { undo.push(); scl = 1; layout(); } }));
+  }
   const chosen = ctx.latest && ctx.latest.answer;
-  const transform = () => (rotatable ? { translate: off.map(Math.round), rotate: +rot.toFixed(2) } : { translate: off.map(Math.round) });
+  const transform = () => ({ translate: off.map(Math.round), ...(rotatable ? { rotate: +rot.toFixed(2) } : {}), ...(scalable ? { scale: +scl.toFixed(5) } : {}) });
   // James (2026-12-01): a placement is approximate; the agent may nudge it a few pixels to a higher score.
   // precision = full-res px per screen px when he saved, so "a few pixels" can be measured in his view.
   const precision = () => +(1 / z).toFixed(2);
   const fullBtn = el("button", { type: "button", text: "Full screen" });
   box = el("div", { class: "placement" },
     el("h3", { text: "Place B (orange frame, green) on A (blue frame, magenta)" }), stage,
-    el("div", { class: "bar" }, readout), rotBar, lookBar(el, () => [world]),
+    el("div", { class: "bar" }, readout), rotBar, scaleBar, lookBar(el, () => [world]),
     el("div", { class: "bar" },
       colourBtn, el("label", {}, "B opacity", opacity), hide,
       ...zs.zoomButtons(el), fullBtn,
-      el("button", { type: "button", text: "Reset", onclick: () => { undo.push(); const t = initial(); off = t.translate.slice(); rot = +(t.rotate || 0); layout(); } }),
+      el("button", { type: "button", text: "Reset", onclick: () => { undo.push(); const t = initial(); off = t.translate.slice(); rot = +(t.rotate || 0); scl = +(t.scale || 1); layout(); } }),
       ...undo.buttons(el), nudgePad),
     el("div", { class: "bar answers" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save placement",
@@ -255,7 +301,8 @@ function notAlignedBar(q, ctx, withMarks) {
 // ---- versions: flicker and one view per version ----------------------------------------------------------------
 function region(versions, { ah, aw, bh, bw }) {
   let y0 = 0, x0 = 0, y1 = ah, x1 = aw;
-  const pad = versions.some(v => v.transform.rotate) ? Math.hypot(bw, bh) / 2 - Math.min(bw, bh) / 2 : 0;
+  const sc = Math.max(1, ...versions.map(v => v.transform.scale || 1));
+  const pad = versions.some(v => v.transform.rotate || (v.transform.scale || 1) !== 1) ? sc * Math.hypot(bw, bh) / 2 - Math.min(bw, bh) / 2 : 0;
   for (const v of versions) {
     const [dy, dx] = v.transform.translate;
     y0 = Math.min(y0, dy - pad); x0 = Math.min(x0, dx - pad);
@@ -278,7 +325,7 @@ function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx) {
   const srcA = colour ? tintCanvas(imgA, MAGENTA).canvas : imgA, srcB = colour ? tintCanvas(imgB, GREEN).canvas : imgB;
   const drawA = () => { g.drawImage(srcA, ...ra); g.lineWidth = 2; g.strokeStyle = "#4aa3ff"; g.strokeRect(...ra); };
   const drawB = alpha => {
-    g.save(); g.translate(cx, cy); g.rotate(-(t.rotate || 0) * Math.PI / 180); g.globalAlpha = alpha;
+    g.save(); g.translate(cx, cy); g.rotate(-(t.rotate || 0) * Math.PI / 180); g.scale(t.scale || 1, t.scale || 1); g.globalAlpha = alpha;
     if (colour) g.globalCompositeOperation = "screen";
     g.drawImage(srcB, ...rb); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
     g.lineWidth = 2; g.strokeStyle = "#ffb000"; g.strokeRect(...rb); g.restore();
@@ -316,7 +363,7 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
         const cv = el("canvas", { class: "view" });
         drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder, versions.length));
         const t = v.transform;
-        return el("figure", {}, cv, el("figcaption", { text: `${v.label}: B at dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${t.rotate}°` : ""}` }));
+        return el("figure", {}, cv, el("figcaption", { text: `${v.label}: B at dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${t.rotate}°` : ""}${t.scale && t.scale !== 1 ? `, scale ${t.scale}` : ""}` }));
       })));
     }
     showButtons.forEach(b => b.classList.toggle("toggled", b.dataset.show === show));

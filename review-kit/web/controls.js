@@ -12,18 +12,20 @@ export function nudgePad(el, nudge) {
     el("span"), el("button", { type: "button", text: "↓", onclick: () => nudge(1, 0) }), el("span"));
 }
 
-// Arrow keys nudge the selection by one step, Shift by ten, wherever the focus is (James, 2026-12-03: "I need arrow
+// Arrow keys nudge the selection by one step, Shift by ten (with pyre: Pyre's steps, Shift ×5, Ctrl ×25, both ×125),
+// wherever the focus is (James, 2026-12-03: "I need arrow
 // keys to nudge the selected tile/mosaic"; they only worked with the stage focused, and a click on a piece button or
 // the note moved the focus away), except while typing in a text box. Listens on the document while target is on
 // the page.
 const typing = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !/^(button|checkbox|radio|range)$/.test(t.type || ""));
-export function arrowKeys(target, nudge, signal) {
+export function arrowKeys(target, nudge, signal, { pyre = false } = {}) {
   const onKey = e => {
     if (!target.isConnected) { document.removeEventListener("keydown", onKey); return; }  // the page moved on
     const k = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
-    if (!k || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+    if (!k || (e.ctrlKey && !pyre) || e.metaKey || e.altKey || typing(e.target)) return;
     e.preventDefault();
-    nudge(k[0] * (e.shiftKey ? 10 : 1), k[1] * (e.shiftKey ? 10 : 1));
+    const m = pyre ? (e.shiftKey ? 5 : 1) * (e.ctrlKey ? 25 : 1) : (e.shiftKey ? 10 : 1);
+    nudge(k[0] * m, k[1] * m);
   };
   document.addEventListener("keydown", onKey, { signal });
 }
