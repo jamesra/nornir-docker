@@ -27,6 +27,7 @@ BLOB_RE = re.compile(r"^[0-9a-f]{64}\.[a-z0-9]{1,5}$")
 EXT_BY_TYPE = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp",
                "image/svg+xml": "svg", "application/pdf": "pdf", "text/plain": "txt", "application/json": "json",
                "image/tiff": "tif", "application/x-stos": "stos"}
+BLOB_FILTER_RE = re.compile(r"(?:^|[/_])Blob(?:[/_.]|$)")  # the Blob filter's folder or file name (TEM_Blob, /Blob/)
 BLOB_URL_RE = re.compile(r"/blobs/([0-9a-f]{64}\.[a-z0-9]{1,5})(?:/[^/]*)?$")
 MAX_STOS = 16 * 1024 * 1024
 # The answer a question with "pyre" takes from Pyre's Submit to Review or a .stos dropped on its page.
@@ -370,12 +371,14 @@ class Store:
     def _check_pyre(self, pyre: dict) -> None:
         """The linked .stos must name its images and masks by URL (or relative to its own URL), and pyre.paths (when
         given) must cover the URLs."""
+        self._refuse_blob_filter([pyre["stos"].get("url", ""), *(pyre.get("paths") or {}).items()])
         if "url" in pyre["stos"] and not self.check_links:
             return
         try:
             urls = url_lines(self._pyre_stos_text(pyre), pyre["stos"].get("url"))
         except StosError as e:
             raise Invalid(f"pyre.stos: {e}") from e
+        self._refuse_blob_filter([u for u, _ in urls.values()])
         # James, 2026-12-02: "Lets not use blob images for manual stos registrations." The images come from the
         # volume's own web address, so the answer refers to the volume's files.
         blobs = [u for u, _ in urls.values() if BLOB_URL_RE.search(urlsplit(u).path)]
@@ -387,6 +390,15 @@ class Store:
             missing = [u for u, _ in urls.values() if u not in paths]
             if missing:
                 raise Invalid(f"pyre.paths has no local path for {', '.join(missing)}")
+
+    @staticmethod
+    def _refuse_blob_filter(names: list) -> None:
+        """Refuse a manual registration on the Blob filter's images (James, 2026-12-03, q000319: Blob is not for
+        manual registration unless he asks for it). Use the Leveled or Quantized images (Stos-overlay-contrast rule)."""
+        for name in (n for item in names for n in (item if isinstance(item, tuple) else (item,))):
+            if BLOB_FILTER_RE.search(str(name).replace("\\", "/")):
+                raise Invalid(f"pyre: {name} is a Blob filter image; manual registrations use the Leveled or Quantized "
+                              "images with their masks, not Blob, unless James asked for Blob")
 
     @staticmethod
     def _pyre_blobs(pyre: dict) -> set[str]:

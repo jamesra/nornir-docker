@@ -473,6 +473,18 @@ def pyre_question(store: Store) -> dict:
             "pyre": {"stos": {"blob": stos}, "paths": {u: f"Y:/RC2/{u[-6:]}" for u in STOS_URLS}}}
 
 
+def test_pyre_refuses_blob_filter_images(store):
+    """James (2026-12-03, q000319): manual registrations don't use the Blob filter's images."""
+    blob_urls = ["http://h/v/0226_TEM_Blob_ds64.png", "http://h/v/Blob/s1.png", "http://h/v/m2.png", "http://h/v/m1.png"]
+    stos = store.put_blob(stos_text(blob_urls).encode(), "application/x-stos")
+    q = {**choose(project="rc2-11"), "type": "task", "payload": {"instructions": "Register."}, "pyre": {"stos": {"blob": stos}}}
+    with pytest.raises(Invalid, match="Blob filter"):
+        store.submit([q])
+    leveled = {**q, "pyre": {"stos": {"url": "http://h/v/a.stos"}, "paths": {"http://h/v/a.stos": "Y:/RC1/TEM/0225/TEM/Blob/a.png"}}}
+    with pytest.raises(Invalid, match="Blob filter"):
+        store.submit([leveled])
+
+
 def test_pyre_stos_answer_restores_urls(store):
     [qid] = store.submit([pyre_question(store)])
     n = qid_int(qid)
