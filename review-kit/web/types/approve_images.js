@@ -215,7 +215,7 @@ export async function view(q, ctx) {
     onclick: () => choose(c.value),
   }, el("b", { text: c.label }), c.detail ? el("small", { text: c.detail }) : null)));
 
-  const out = el("div", {}, el("div", { class: "bar" }, modeButtons, frameButtons, flickerBar), lookBar(el, () => [holder], () => (holder.querySelector(".placement") ? [] : [[holder, frames.map(f => f.img)]])), holder,
+  const out = el("div", {}, el("div", { class: "bar" }, modeButtons, frameButtons, flickerBar), lookBar(el, () => (holder.querySelector(".placement") ? [] : [["", holder, frames.map(f => f.img)]])), holder,
     el("div", { class: "bar" },
       el("button", { type: "button", text: "Zoom +", onclick: () => zoomAt(1.5, ...centre()) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => zoomAt(1 / 1.5, ...centre()) }),
