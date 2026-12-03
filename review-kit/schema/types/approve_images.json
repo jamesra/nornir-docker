@@ -44,6 +44,11 @@
             "detail": {"type": "string", "maxLength": 4000}
           }
         }
+      },
+      "answers": {
+        "description": "Which built-in answers to show (default: all that apply). A question that asks where to cut, or offers explicit choices for several versions, leaves out approve/reject so a bare Approve can't be ambiguous (RC2 on q000708, 2026-12-03).",
+        "type": "array", "minItems": 1, "uniqueItems": true,
+        "items": {"enum": ["approve", "reject", "needs work", "cut", "mismerge", "more", "none fits"]}
       }
     },
     "definitions": {

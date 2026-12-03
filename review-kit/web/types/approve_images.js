@@ -324,7 +324,10 @@ export async function view(q, ctx) {
     ] : []),
     { value: "cut", label: "Cut at marks and redo", detail: "Cut the mosaic at the marked seams and along the lines, then repair the pieces again." },
     { value: "approve", label: "Approve" }, { value: "reject", label: "Reject" }, { value: "needs work", label: "Needs work…" }]
-    .filter(c => !candidates || !["approve", "reject"].includes(c.value));
+    .filter(c => !candidates || !["approve", "reject"].includes(c.value))
+    // payload.answers names the built-in answers to show (the question's own choices always show), so a "where to
+    // cut" question can leave out a bare Approve (q000708).
+    .filter(c => !p.answers || (p.choices || []).some(x => x.value === c.value) || p.answers.includes(c.value));
   const chosen = ctx.latest && ctx.latest.answer;
 
   // Mis-merge (James, 2026-12-02, item 101): when the question lists its seams, each marked seam opens a placement
