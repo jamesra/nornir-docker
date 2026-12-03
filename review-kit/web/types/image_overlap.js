@@ -280,7 +280,12 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
         onclick: () => ctx.answer("placed", withMarks({ transform: transform(), precision: precision() })) }),
       el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap", withMarks(undefined)) }),
       el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", title: "Saves where B is now too, so the agent (or your note) can refer to it",
-        onclick: () => ctx.answer("unsure", withMarks({ transform: transform(), precision: precision() })) })),
+        onclick: () => ctx.answer("unsure", withMarks({ transform: transform(), precision: precision() })) }),
+      // James (2026-12-02, q000565): "I recommend removing green tile from the mosaic. That should be an answer option".
+      el("button", { type: "button", "data-choice": "remove", class: "danger" + (chosen === "remove" ? " chosen" : ""),
+        text: tileCount(q, "b") > 1 ? "Remove green tiles from the mosaic" : "Remove green tile from the mosaic",
+        title: "Leave B's tiles out of the mosaic (damaged, or not worth placing); saves where B is now too",
+        onclick: () => ctx.answer("remove", withMarks({ transform: transform(), precision: precision() })) })),
     el("div", { class: "bar" }, markBtn, clearMarksBtn, markCount),
     notAlignedBar(q, ctx, withMarks));
   // Full screen: the placement box fills the screen (CSS .placement:fullscreen) and refits; falls back to a
