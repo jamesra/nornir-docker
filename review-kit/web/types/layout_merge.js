@@ -52,7 +52,7 @@ export async function view(q, ctx) {
   const multi = new Set();
   let multiMode = false;
   const groupOf = new Map();
-  for (const g of (prev && prev.groups) || []) { const members = g.filter(l => byLabel.has(l)); members.forEach(l => groupOf.set(l, members)); }
+  for (const g of (prev && (prev.grouped || prev.groups)) || []) { const members = g.filter(l => byLabel.has(l)); members.forEach(l => groupOf.set(l, members)); }
   const members = label => groupOf.get(label) || [label];
   const selSet = () => new Set([selected, ...multi].filter(Boolean).flatMap(members));
   const locked = set => [...set].some(l => byLabel.get(l).fixed);
@@ -132,7 +132,8 @@ export async function view(q, ctx) {
         `${selected} at y ${Math.round(pos.get(selected)[0])}, x ${Math.round(pos.get(selected)[1])} full-res px` +
         (moved.length ? ` · moved: ${moved.join(", ")}` : "")
       : (pieces.every(pc => pc.fixed) ? "all pieces are fixed" : "nothing selected: click a piece")) + (removed.size ? ` · removed: ${[...removed].join(", ")}` : "") +
-      (groups.length ? ` · groups: ${groups.map(g => "[" + g.join(", ") + (locked(g) ? ", locked" : "") + "]").join(" ")}` : "");
+      (groups.length ? ` · groups: ${groups.map(g => "[" + g.join(", ") + (locked(g) ? ", locked" : "") + "]").join(" ")}` : "") +
+      (moved.length ? ` · aligned (saved as groups): ${savedGroups().map(g => "[" + g.join(", ") + "]").join(" ") || "none"}` : "");
     const allRemoved = sel.length > 0 && sel.every(l => removed.has(l));
     removeBtn.classList.toggle("toggled", allRemoved);
     removeBtn.textContent = allRemoved ? "Keep selected" : "Remove selected";
@@ -175,19 +176,45 @@ export async function view(q, ctx) {
   // payload (tile_centres, full-res offsets from the piece origin); a piece without them counts its box centre.
   // A movable piece's tile under the click wins over the fixed body's tiles around it (James, 2026-12-02, q000568:
   // "I can't easily select individual tiles"): single tiles lying on the body were nearer a body tile's centre.
-  const centresOf = pc => pc.tile_centres || [[pc.h / 2, pc.w / 2]];
-  const tileHalf = (() => {
+  function centresOf(pc) { return pc.tile_centres || [[pc.h / 2, pc.w / 2]]; }  // hoisted, like tileHalfOf
+  function tileHalfOf() {  // a function declaration (hoisted), so the readout can use it before this line runs
+    if (pieces.tileHalf) return pieces.tileHalf;
     const single = pieces.filter(pc => (pc.tiles || []).length === 1);  // a one-tile piece's image is that tile
     if (single.length) {
       const hs = single.map(pc => pc.h).sort((a, b) => a - b), ws = single.map(pc => pc.w).sort((a, b) => a - b);
-      return [hs[hs.length >> 1] / 2, ws[ws.length >> 1] / 2];
+      return (pieces.tileHalf = [hs[hs.length >> 1] / 2, ws[ws.length >> 1] / 2]);
     }
     const all = pieces.flatMap(centresOf).slice(0, 400);  // else ~half the nearest-neighbour spacing
     const nn = all.map((c, i) => Math.min(...all.filter((_, j) => j !== i).map(d => Math.hypot(c[0] - d[0], c[1] - d[1]))))
       .filter(Number.isFinite).sort((a, b) => a - b);
     const h = nn.length ? 0.55 * nn[nn.length >> 1] : 0;
-    return [h, h];
-  })();
+    return (pieces.tileHalf = [h, h]);
+  }
+  // Which pieces are aligned with which (James, 2026-12-02: "the answer indicates which layouts are aligned with other
+  // layouts"): a piece he moved is aligned with every kept piece one of its tiles overlaps where he left it; those
+  // pairs plus his own groups give the answer's `groups`. `grouped` keeps only the groups he made with Group selected.
+  function alignedPairs() {
+    const [hh, hw] = tileHalfOf(), out = [];
+    const kept = pieces.filter(pc => !removed.has(pc.label));
+    const at = pc => { const [py, px] = pos.get(pc.label); return centresOf(pc).map(([cy, cx]) => [py + cy, px + cx]); };
+    for (const m of kept.filter(pc => movedLabels().includes(pc.label))) {
+      const mc = at(m);
+      for (const o of kept) {
+        if (o === m || out.some(([a, b]) => a === o.label && b === m.label)) continue;
+        if (at(o).some(([y, x]) => mc.some(([my, mx]) => Math.abs(my - y) < 2 * hh && Math.abs(mx - x) < 2 * hw))) out.push([m.label, o.label]);
+      }
+    }
+    return out;
+  }
+  function savedGroups() {
+    const parent = new Map(), find = l => { while (parent.has(l) && parent.get(l) !== l) l = parent.get(l); return l; };
+    const join = (a, b) => { parent.set(find(a), find(b)); if (!parent.has(find(b))) parent.set(find(b), find(b)); };
+    for (const g of new Set(groupOf.values())) g.forEach(l => join(l, g[0]));
+    for (const [a, b] of alignedPairs()) join(a, b);
+    const out = new Map();
+    for (const l of parent.keys()) { const r = find(l); if (!out.has(r)) out.set(r, []); out.get(r).push(l); }
+    return [...out.values()].filter(g => g.length > 1);
+  }
   function nearestPiece([wy, wx]) {
     let best = null, bestD = Infinity, inTile = null, inD = Infinity;
     for (const pc of pieces) {
@@ -195,7 +222,7 @@ export async function view(q, ctx) {
       for (const [cy, cx] of centresOf(pc)) {
         const ddy = py + cy - wy, ddx = px + cx - wx, d = ddy * ddy + ddx * ddx;
         if (d < bestD) { bestD = d; best = pc; }
-        if (!pc.fixed && Math.abs(ddy) <= tileHalf[0] && Math.abs(ddx) <= tileHalf[1] && d < inD) { inD = d; inTile = pc; }
+        if (!pc.fixed && Math.abs(ddy) <= tileHalfOf()[0] && Math.abs(ddx) <= tileHalfOf()[1] && d < inD) { inD = d; inTile = pc; }
       }
     }
     return inTile || best;
@@ -288,13 +315,13 @@ export async function view(q, ctx) {
         onclick: () => {
           const all = {};
           pos.forEach((o, k) => { all[k] = round(o); });
-          return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: [...new Set(groupOf.values())] });
+          return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: savedGroups(), grouped: [...new Set(groupOf.values())] });
         } }),
       el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure…", title: "Saves where the pieces are now too, so the agent (or your note) can refer to it",
         onclick: () => {
           const all = {};
           pos.forEach((o, k) => { all[k] = round(o); });
-          return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: [...new Set(groupOf.values())] });
+          return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: savedGroups(), grouped: [...new Set(groupOf.values())] });
         } })));
   // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
   fullscreenToggle(box, fullBtn, fit, ctx.footer);

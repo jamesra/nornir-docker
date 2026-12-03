@@ -42,12 +42,13 @@
                              "from": {"type": ["string", "null"]},
                              "precision": {"type": "number", "minimum": 0},
                              "removed": {"type": "array", "items": {"type": "string"}},
-                             "groups": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}}}},
+                             "groups": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                             "grouped": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}}}},
     {"value": "version", "label": "This version is right",
      "data": {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}}}},
     {"value": "unsure", "label": "Unsure", "requires_note": true,
      "data": {"type": "object", "properties": {"pieces": {"type": "object"}, "moved": {"type": "array"}, "from": {"type": ["string", "null"]},
                                                "precision": {"type": "number", "minimum": 0}, "removed": {"type": "array", "items": {"type": "string"}}, "groups": {"type": "array"}}}}
   ],
-  "answer_convention": "placed: data.pieces maps every piece label to its origin [y, x] in the shared frame; moved lists the pieces James moved; from is the version he started from (null = start). Move each piece's tiles by pieces[label] - start (or the version's offset). Placements are approximate (data.precision = full-res px per screen px), so the agent may refine each moved piece by a few pixels against its fixed neighbours and should report it. removed (James, 2026-12-02, q000552) lists pieces he marked damaged or unplaceable: leave all their tiles out of the mosaic (they are not placed, and not asked about again). groups (James, 2026-12-02) lists pieces he joined to move as one: treat each group as one rigid fragment from now on; a group holding a fixed piece is merged into that fixed body."
+  "answer_convention": "placed: data.pieces maps every piece label to its origin [y, x] in the shared frame; moved lists the pieces James moved; from is the version he started from (null = start). Move each piece's tiles by pieces[label] - start (or the version's offset). Placements are approximate (data.precision = full-res px per screen px), so the agent may refine each moved piece by a few pixels against its fixed neighbours and should report it. removed (James, 2026-12-02, q000552) lists pieces he marked damaged or unplaceable: leave all their tiles out of the mosaic (they are not placed, and not asked about again). groups (James, 2026-12-02) says which pieces are aligned with which: his own groups (Group selected) joined with every piece he moved and the kept pieces its tiles overlap where he left it. Treat each group as one rigid fragment from now on; a group holding a fixed piece is merged into that fixed body. grouped lists only the groups he made with Group selected (answers before 2026-12-03 have groups = grouped)."
 }
