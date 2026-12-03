@@ -175,3 +175,10 @@ body.workspace main { margin: 0; height: 100%; min-height: 0; display: grid; gap
 .look-name { font-weight: 600; white-space: nowrap; }
 .look-unit { color: var(--muted); font-size: 12px; }
 .look-rows > span:nth-child(6n) { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+/* header: last answer and Recent answers (q000351) */
+.lastlink { display: inline-flex; gap: 10px; margin-left: auto; margin-right: 12px; font-size: 14px; }
+table.recent { border-collapse: collapse; width: 100%; }
+table.recent th, table.recent td { text-align: left; vertical-align: top; padding: 4px 8px; border-bottom: 1px solid var(--line, #333); }
+table.recent td.note { max-width: 40ch; white-space: pre-wrap; }
+header.top .lastlink + .nextlink { margin-left: 0; }

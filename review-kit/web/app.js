@@ -456,7 +456,7 @@ async function singlePage(id) {
   // category (type, and transform kind for image_overlap), as /next does.
   return questionPage(q, {
     onAnswered: async r => {
-      try { sessionStorage.setItem("review-last-answered", q.id); } catch { /* storage blocked */ }
+      rememberAnswered(q.id);
       if (r.status === "open") return;
       const p = new URLSearchParams({ type: q.type });
       if (q.type === "image_overlap" && q.subject.transform && q.subject.transform.kind) p.set("transform_kind", q.subject.transform.kind);
@@ -476,9 +476,9 @@ async function nextPage() {
   const filters = params.toString();
   const list = (await api(`/api/questions?status=open&held=0${filters ? "&" + filters : ""}`)).questions;
   crumbs({ text: "Next" + (filters ? ` (${[...params.values()].join(", ")})` : "") });
-  // The last question answered here (per browser tab), so a wrong answer can be changed after the auto-advance.
-  let last = null;
-  try { last = sessionStorage.getItem("review-last-answered"); } catch { /* storage blocked: no link */ }
+  // The last question answered in this browser, so a wrong answer can be changed after the auto-advance, also
+  // after the set ran out and he started another (James, q000351).
+  const last = lastAnswered();
   const go = id => { const p = new URLSearchParams(params); p.set("at", id); location.search = p.toString(); };
   const changeLast = last && last !== at
     ? el("button", { type: "button", text: `↶ Change last answer (${last})`, onclick: () => go(last) }) : null;
@@ -497,7 +497,7 @@ async function nextPage() {
     changeLast);
   const parts = await questionPage(q, {
     onAnswered: r => {
-      try { sessionStorage.setItem("review-last-answered", q.id); } catch { /* storage blocked */ }
+      rememberAnswered(q.id);
       if (r.status === "open") return;
       const next = after[0] || before[0];
       if (next) setTimeout(() => go(next.id), 700);
@@ -505,6 +505,41 @@ async function nextPage() {
     },
   });
   return [pager, ...parts];
+}
+
+// The last question answered in this browser (localStorage, so it survives a new tab and the end of a set).
+// James, q000351: "The previous answer button is missing when I answer the last question in a set and start a new
+// set. I have a section number I got wrong in the last question and can't find it to fix it now."
+function rememberAnswered(id) {
+  try { localStorage.setItem("review-last-answered", id); } catch { /* storage blocked */ }
+  showLastLink();
+}
+function lastAnswered() {
+  try { return localStorage.getItem("review-last-answered"); } catch { return null; }
+}
+// Header: "↶ Last answer (q…)" on every page, and Recent answers.
+function showLastLink() {
+  const slot = document.getElementById("lastlink");
+  if (!slot) return;
+  const last = lastAnswered();
+  slot.replaceChildren(...(last ? [el("a", { href: `/q/${last}`, text: `↶ Last answer (${last})`, title: "Open the question you answered last, to change the answer" })] : []),
+    el("a", { href: "/recent", text: "Recent answers" }));
+}
+
+// /recent: the newest answers, newest first, each linking to its question so it can be changed.
+async function recentPage() {
+  crumbs({ text: "Recent answers" });
+  const { answers } = await api("/api/answers?latest=1&limit=100");
+  const rows = answers.map(a => el("tr", {},
+    el("td", {}, el("a", { href: `/q/${a.id}`, text: a.id })),
+    el("td", { text: (a.at || "").replace("T", " ").replace("Z", "") }),
+    el("td", { text: (a.subject.sections || []).join("-") ? `${a.subject.volume} ${(a.subject.sections || []).join("-")}` : a.subject.volume }),
+    el("td", { text: a.prompt }),
+    el("td", { text: a.answer }),
+    el("td", { class: "note", text: a.note || "" })));
+  return [el("h1", { text: "Recent answers" }),
+    el("p", { class: "muted", text: "The newest 100 answers. Open one to change it; the latest answer to a question wins." }),
+    el("table", { class: "recent" }, el("tr", {}, ["Question", "When (UTC)", "Subject", "Asked", "Answer", "Note"].map(h => el("th", { text: h }))), rows)];
 }
 
 // Image views are one screen high below the header (--view-h in app.css); the header wraps on narrow screens.
@@ -532,6 +567,7 @@ async function route() {
   let parts;
   if (path === "/") parts = await homePage();
   else if (path === "/next") parts = await nextPage();
+  else if (path === "/recent") parts = await recentPage();
   else if ((m = path.match(/^\/v\/([^/]+)\/?(?:([^/]+)\/?)?$/))) parts = await volumePage(m[1], m[2]);
   else if ((m = path.match(/^\/p\/([^/]+)\/?$/))) parts = await projectPage(m[1]);
   else if ((m = path.match(/^\/q\/(q[0-9]+)\/?$/))) parts = await singlePage(m[1]);
@@ -565,4 +601,5 @@ async function route() {
   await renderNav().catch(e => navEl.replaceChildren(el("p", { class: "err", text: "Questions list failed: " + e.message })));
 }
 
+showLastLink();
 route().catch(e => main.replaceChildren(el("p", { class: "err", text: "Could not load: " + e.message })));

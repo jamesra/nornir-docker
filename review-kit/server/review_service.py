@@ -35,7 +35,7 @@ from store import MAX_STOS, Invalid, NotFound, Store, qid_int
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAX_JSON = 4 * 1024 * 1024
 MAX_BLOB = 64 * 1024 * 1024
-PAGE_RE = re.compile(r"^/(|next|v/.*|p/.*|q/.*)$")
+PAGE_RE = re.compile(r"^/(|next|recent|v/.*|p/.*|q/.*)$")
 STATIC_RE = re.compile(r"^/static/((?:types/)?[A-Za-z0-9_\-]+\.(?:js|css|html|svg|png))$")
 API_Q_RE = re.compile(r"^/api/questions/(q[0-9]{6,})(?:/(answer|stos|withdraw|release|applied))?$")
 FILTERS = {"volume": str, "project": str, "section": int, "type": str, "status": str, "batch": str, "owner": str,
@@ -77,7 +77,7 @@ def query_filters(query: dict[str, list[str]]) -> dict[str, Any]:
     """Filters from a query string; unknown keys are refused."""
     out: dict[str, Any] = {}
     for key, values in query.items():
-        if key in ("since", "limit", "held", "context"):
+        if key in ("since", "limit", "held", "context", "latest"):
             continue
         if key not in FILTERS:
             raise Invalid(f"unknown filter '{key}' (use {', '.join(FILTERS)})")
@@ -188,7 +188,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 raise Invalid("since and limit are whole numbers (since: the cursor of the last call)") from e
             context = query.get("context", ["0"])[0] == "1"
-            return self._json(200, store.answers_since(since, limit, context, **query_filters(query)))
+            latest = query.get("latest", ["0"])[0] == "1"
+            return self._json(200, store.answers_since(since, limit, context, latest, **query_filters(query)))
         if path == "/api/volumes":
             return self._json(200, store.volumes())
         if path == "/api/projects":

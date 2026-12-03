@@ -615,14 +615,17 @@ class Store:
             raise Invalid(f"the .stos was not accepted: {e}") from e
         return self.answer(n, {"answer": "registered", "data": {"stos": stos, "via": via}})
 
-    def answers_since(self, since: int = 0, limit: int = 500, context: bool = False, **filters: Any) -> dict:
+    def answers_since(self, since: int = 0, limit: int = 500, context: bool = False, latest: bool = False,
+                      **filters: Any) -> dict:
         """Answers after cursor `since`, each with its question's cross-references; filters as in find().
 
         context: also the question's payload, so an answer's coordinates (A's frame, piece origins) can be applied
-        without the asking session's local files."""
+        without the asking session's local files. latest: the newest `limit` answers instead, newest first (the
+        site's Recent answers page, so James can find and change one; q000351)."""
+        order = "a.id DESC" if latest else "a.id"
         with self._lock:
             rows = self._db.execute("SELECT a.*, q.id AS q FROM answers a JOIN questions q ON q.id=a.qid"
-                                    " WHERE a.id>? ORDER BY a.id LIMIT ?", (since, limit)).fetchall()
+                                    f" WHERE a.id>? ORDER BY {order} LIMIT ?", (since, limit)).fetchall()
         out, cursor = [], since
         for r in rows:
             cursor = r["id"]
