@@ -31,24 +31,26 @@
   },
   "placement_is_approximate": "James (2026-12-01): a placed transform is approximate. The agent may nudge it to the best-scoring placement within a few pixels of his view (data.precision = full-res px per screen px when he saved; search about 3 x precision; review_kit/nudge_placement.py) and should report the nudge.",
   "not_aligned": "James (2026-12-02, q000414): when A (magenta) or B (green) holds more than one tile, he can answer that its own tiles are not aligned with each other (data.frames: a, b or both). That queues the owner to fix that mosaic's layout first (re-translate / refine those tiles), then retry the automatic placement, and ask him again only if that fails. A frame's tiles (a count or a list of tile ids) say how many tiles it holds; without it A is taken as several tiles and B as the subject's tile items.",
+  "seam_marks": "James (2026-12-02, q000451): 'Mark bad seams' lets him tap bad seams; any answer may carry data.marks, points [y, x] in A's frame (full-res px, A's image origin at 0, 0). Treat each as a misjoin in that mosaic at that point: the join of the tiles there is wrong (breakdown.py: cut the fragment there).",
   "transform_convention": "B's image placed in A's image frame, full-res px [dy, dx]: B is rotated by rotate degrees (counter-clockwise on screen) about B's centre, then its unrotated origin sits at translate.",
   "answers": [
     {"value": "placed", "label": "Save placement",
      "data": {"type": "object", "required": ["transform"], "properties": {"transform": {
        "type": "object", "required": ["translate"],
        "properties": {"translate": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "rotate": {"type": "number"}}},
-       "precision": {"type": "number", "minimum": 0}}}},
+       "precision": {"type": "number", "minimum": 0}, "marks": {"type": "array", "maxItems": 200, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}}}}},
     {"value": "version", "label": "This version is right",
      "data": {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}}}},
     {"value": "all wrong", "label": "All versions wrong"},
-    {"value": "no overlap", "label": "No overlap"},
+    {"value": "no overlap", "label": "No overlap",
+     "data": {"type": "object", "properties": {"marks": {"type": "array", "maxItems": 200, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}}}}},
     {"value": "not aligned", "label": "Mosaic not aligned",
      "data": {"type": "object", "required": ["frames"],
-              "properties": {"frames": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"enum": ["a", "b"]}}}}},
+              "properties": {"frames": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"enum": ["a", "b"]}}, "marks": {"type": "array", "maxItems": 200, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}}}}},
     {"value": "unsure", "label": "Unsure", "requires_note": true,
      "data": {"type": "object", "properties": {"transform": {"type": "object", "required": ["translate"],
        "properties": {"translate": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}, "rotate": {"type": "number"}}},
-       "precision": {"type": "number", "minimum": 0}}},
+       "precision": {"type": "number", "minimum": 0}, "marks": {"type": "array", "maxItems": 200, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}}}},
      "hand_placement": "James (2026-12-02): unsure also saves where B was when he answered (data.transform, data.precision), so the agent can use it or his note can refer to it."}
   ]
 }

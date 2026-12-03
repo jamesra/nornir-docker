@@ -100,6 +100,31 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   stage.append(world);
   const readout = el("span", { class: "readout" });
   let z = 0;
+  // Bad seams (James, 2026-12-02, q000451: "a way to mark bad seams in these questions too"): in mark mode a tap adds
+  // a red ring at that point of A's frame (full-res [y, x]); every answer carries the marks (data.marks).
+  const marks = ((ctx.latest && ctx.latest.data && ctx.latest.data.marks) || []).map(m => m.slice());
+  let marking = false;
+  const markEls = [];
+  function drawMarks() {
+    while (markEls.length > marks.length) markEls.pop().remove();
+    while (markEls.length < marks.length) { const m = el("div", { class: "seam-mark" }); world.append(m); markEls.push(m); }
+    const rr = 12;  // screen px
+    marks.forEach(([my, mx], i) => Object.assign(markEls[i].style, { left: (mx - x0) * z - rr + "px", top: (my - y0) * z - rr + "px", width: 2 * rr + "px", height: 2 * rr + "px" }));
+    markCount.textContent = marks.length ? `${marks.length} bad seam${marks.length === 1 ? "" : "s"} marked` : "";
+  }
+  stage.addEventListener("pointerdown", e => {
+    if (!marking || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const wr = world.getBoundingClientRect();
+    marks.push([Math.round((e.clientY - wr.top) / z + y0), Math.round((e.clientX - wr.left) / z + x0)]);
+    drawMarks();
+  }, true);
+  const markCount = el("span", { class: "muted" });
+  const markBtn = el("button", { type: "button", text: "Mark bad seams: tap them",
+    title: "While on, taps put a red ring on a bad seam instead of moving B; the marks go with whatever you answer",
+    onclick: () => { marking = !marking; markBtn.classList.toggle("toggled", marking); stage.classList.toggle("marking", marking); } });
+  const clearMarksBtn = el("button", { type: "button", text: "Clear marks", onclick: () => { marks.length = 0; drawMarks(); } });
+  const withMarks = data => (marks.length ? { ...(data || {}), marks: marks.map(m => m.slice()) } : data);
 
   function layout() {
     world.style.width = (x1 - x0) * z + "px";
@@ -107,6 +132,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
     Object.assign(imA.style, { left: -x0 * z + "px", top: -y0 * z + "px", width: aw * z + "px", height: ah * z + "px" });
     Object.assign(imB.style, { left: (off[1] - x0) * z + "px", top: (off[0] - y0) * z + "px", width: bw * z + "px",
       height: bh * z + "px", transform: `rotate(${-rot}deg)` });
+    drawMarks();
     readout.textContent = `B at dy ${Math.round(off[0])}, dx ${Math.round(off[1])}` + (rotatable ? `, ${rot.toFixed(2)}°` : "") + " full-res px";
     if (rotSlider) rotSlider.value = String(rot);
     upgrade();
@@ -242,11 +268,12 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
       nudgePad),
     el("div", { class: "bar" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save placement",
-        onclick: () => ctx.answer("placed", { transform: transform(), precision: precision() }) }),
-      el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap") }),
+        onclick: () => ctx.answer("placed", withMarks({ transform: transform(), precision: precision() })) }),
+      el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap", onclick: () => ctx.answer("no overlap", withMarks(undefined)) }),
       el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", title: "Saves where B is now too, so the agent (or your note) can refer to it",
-        onclick: () => ctx.answer("unsure", { transform: transform(), precision: precision() }) })),
-    notAlignedBar(q, ctx));
+        onclick: () => ctx.answer("unsure", withMarks({ transform: transform(), precision: precision() })) })),
+    el("div", { class: "bar" }, markBtn, clearMarksBtn, markCount),
+    notAlignedBar(q, ctx, withMarks));
   // Full screen: the placement box fills the screen (CSS .placement:fullscreen) and refits; falls back to a
   // fixed overlay where the Fullscreen API is missing (iPhone Safari).
   const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");
@@ -273,7 +300,7 @@ function tileCount(q, side) {
   return (q.subject.items || []).filter(x => /^tile /.test(x)).length;
 }
 
-function notAlignedBar(q, ctx) {
+function notAlignedBar(q, ctx, withMarks) {
   const { el } = ctx;
   const opts = [[["a"], "Magenta mosaic not aligned"], [["b"], "Green mosaic not aligned"]].filter(([[s]]) => tileCount(q, s) > 1);
   if (!opts.length) return null;
@@ -284,7 +311,7 @@ function notAlignedBar(q, ctx) {
     type: "button", "data-choice": "not aligned", "data-frames": frames.join(), class: marked === frames.join() ? "chosen" : null,
     title: "Its own tiles don't line up with each other: fix that mosaic first, then retry the placement", text: label,
     onclick: async () => {
-      await ctx.answer("not aligned", { frames });
+      await ctx.answer("not aligned", withMarks({ frames }));
       marked = frames.join();
       buttons.forEach(b => b.classList.toggle("chosen", b.dataset.frames === marked));
     },
