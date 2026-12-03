@@ -700,3 +700,23 @@ def test_cut_at_marks_and_needs_work_carry_marks_and_lines(store):
     with pytest.raises(Invalid, match="tile_centres"):
         store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
                        "payload": {"frames": [{"label": "v9", "image": "m", "tile_centres": {"1": [1, 2, 3]}}]}}])
+
+
+def test_frame_overlay_shapes_checked(store):
+    """James, 2026-12-03, q000701: frames may carry an overlay of shapes (e.g. seams that got worse or better)."""
+    b = blob(store)
+    shapes = [{"type": "circle", "points": [[100, 200]], "r": 80, "colour": "#ff3b30", "label": "NCC -0.42"},
+              {"type": "line", "points": [[0, 0], [10, 10]], "width": 3},
+              {"type": "polyline", "points": [[0, 0], [10, 10], [20, 0]], "colour": "lime"},
+              {"type": "rect", "points": [[0, 0], [50, 80]]},
+              {"type": "text", "points": [[5, 5]], "label": "26/43"}]
+    frames = [{"label": "v9", "image": "m", "overlay": shapes}, {"label": "v10", "image": "m"}]
+    [q] = store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}}, "payload": {"frames": frames}}])
+    assert store.question(qid_int(q))["payload"]["frames"][0]["overlay"][0]["label"] == "NCC -0.42"
+    for bad, why in [({"type": "star", "points": [[0, 0]]}, "type"), ({"type": "line"}, "points"),
+                     ({"type": "circle", "points": [[1, 2, 3]]}, "points"), ({"type": "circle", "points": [[1, 2]], "r": -1}, "r"),
+                     ({"type": "line", "points": [[0, 0], [1, 1]], "colour": "url(javascript:x)"}, "colour"),
+                     ({"type": "line", "points": [[0, 0], [1, 1]], "svg": "<script>"}, "svg")]:
+        with pytest.raises(Invalid, match=why):
+            store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
+                           "payload": {"frames": [{"label": "v9", "image": "m", "overlay": [bad]}]}}])

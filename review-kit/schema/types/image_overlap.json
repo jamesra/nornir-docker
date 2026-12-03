@@ -1,7 +1,7 @@
 {
   "type": "image_overlap",
   "title": "How do these two images overlap?",
-  "description": "Drag B (orange) onto A (blue) until the tissue lines up, then Save placement. Use the arrows for small steps, Hold to hide B, and the opacity slider. If the question shows versions, pick the version that is right, or All versions wrong. No overlap: the images share no tissue.",
+  "description": "Drag B (green in the colour overlay; orange frame without it) onto A (magenta; blue frame) until the tissue lines up, then Save placement. Use the arrows for small steps, Hold to hide B, and the opacity slider. If the question shows versions, pick the version that is right, or All versions wrong. No overlap: the images share no tissue.",
   "default_payload": {"allow": ["translate"]},
   "payload": {
     "type": "object",

@@ -1,4 +1,5 @@
 import { lookBar } from "../look.js";
+import { overlayLayer, overlayToggle } from "../overlay.js";
 // approve_images: flicker / side by side / one at a time, all frames sharing one pan and zoom (drag, wheel, pinch).
 // A metrics table from payload.metrics. Close-up: press it, then tap a spot; the answer carries the full-res point
 // in that frame and the visible radius, and the question stays open until the agent's follow-up is answered.
@@ -12,11 +13,16 @@ import { lookBar } from "../look.js";
 // resolved to its two nearest tiles and each line to the tile joins it crosses (the segment between two neighbouring
 // tiles' centres crosses the line; neighbours: frames[i].tile_boxes overlap, else centres within 1.5 tile pitches);
 // data.cuts is their union, one {tiles, point, frame} per join. Tile outlines show while marking.
+// One at a time (James, 2026-12-03, q000701): the frames are chips on their own row, each with an image icon and its
+// frame colour (also beside the label on the view); the shown one is filled. frames[i].overlay: shapes drawn over that
+// frame by overlay.js (seams that got worse or better, ...), with a "Show overlay" box.
+const FRAME_COLOURS = ["#ff9800", "#4fc3f7", "#ce93d8", "#81c784", "#f48fb1", "#fff176", "#bcaaa4", "#80cbc4"];
 
 export async function view(q, ctx) {
   const { el } = ctx;
   const p = q.payload;
-  const frames = await Promise.all(p.frames.map(async f => ({ ...f, ds: f.ds || 1, img: await ctx.loadImage(ctx.imageUrl(f.image)) })));
+  const frames = await Promise.all(p.frames.map(async (f, i) => ({ ...f, ds: f.ds || 1, colour: FRAME_COLOURS[i % FRAME_COLOURS.length],
+    img: await ctx.loadImage(ctx.imageUrl(f.image)) })));
   const W0 = Math.max(...frames.map(f => f.img.naturalWidth * f.ds)), H0 = Math.max(...frames.map(f => f.img.naturalHeight * f.ds));
   const v = { cx: W0 / 2, cy: H0 / 2, s: 0 };   // full-res centre and screen px per full-res px (0: fit on first draw)
   let mode = frames.length > 1 ? "flicker" : "single", cur = 0, timer = null, period = 700, closeup = false, mark = null, marking = false, lining = false;
@@ -30,7 +36,8 @@ export async function view(q, ctx) {
   function fit(cv) { if (!v.s) v.s = Math.min(cv.width / W0, cv.height / H0); }
 
   function draw() {
-    canvases.forEach(({ cv, idx }) => {
+    frameChips.forEach((b, i) => b.classList.toggle("toggled", i === cur));
+    canvases.forEach(({ cv, idx, layer }) => {
       const r = cv.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
@@ -80,8 +87,10 @@ export async function view(q, ctx) {
       }
       g.font = `bold ${16 * dpr}px system-ui, sans-serif`;
       const label = f.label;
-      g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(6 * dpr, 6 * dpr, g.measureText(label).width + 12 * dpr, 26 * dpr);
-      g.fillStyle = "#ffeb3b"; g.fillText(label, 12 * dpr, 25 * dpr);
+      g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(6 * dpr, 6 * dpr, g.measureText(label).width + 18 * dpr, 26 * dpr);
+      g.fillStyle = f.colour; g.fillRect(6 * dpr, 6 * dpr, 6 * dpr, 26 * dpr);   // the frame's chip colour
+      g.fillStyle = "#ffeb3b"; g.fillText(label, 18 * dpr, 25 * dpr);
+      layer.draw(f.overlay, ([y, x]) => [r.width / 2 + (x - v.cx) * v.s, r.height / 2 + (y - v.cy) * v.s], v.s);
     });
   }
 
@@ -93,8 +102,10 @@ export async function view(q, ctx) {
       return [v.cy + (y - r.top - r.height / 2) / v.s, v.cx + (x - r.left - r.width / 2) / v.s];
     };
     cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false; pinch = null; });
+    const layerOf = () => canvases.find(c => c.cv === cv)?.layer;
+    const atLabel = e => { const r = cv.getBoundingClientRect(); return layerOf()?.hit(e.clientX - r.left, e.clientY - r.top); };
     cv.addEventListener("pointermove", e => {
-      if (!pts.has(e.pointerId)) return;
+      if (!pts.has(e.pointerId)) { if (e.pointerType === "mouse") atLabel(e); return; }
       const [px, py] = pts.get(e.pointerId);
       if (pts.size === 1) {
         if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 3) moved = true;
@@ -128,6 +139,8 @@ export async function view(q, ctx) {
         setCloseup(false);
         draw();
         ctx.answer("closeup", mark);
+      } else if (!moved && pts.size === 0) {
+        atLabel(e);   // a plain tap on an overlay shape shows its label
       }
       if (pts.size < 2) pinch = null;
     };
@@ -146,6 +159,7 @@ export async function view(q, ctx) {
 
   function build() {
     clearInterval(timer); timer = null;
+    const look = canvases.length ? canvases[0].cv.style.filter : "";   // the display window moves to the new canvases
     let body;
     if (mode === "side") {
       canvases = frames.map((f, i) => ({ cv: el("canvas", { class: "view pan" + (closeup || marking || lining ? " closeup" : "") }), idx: i }));
@@ -154,19 +168,25 @@ export async function view(q, ctx) {
       canvases = [{ cv: el("canvas", { class: "view pan" + (closeup || marking || lining ? " closeup" : "") }), idx: null }];
       body = canvases[0].cv;
     }
-    canvases.forEach(c => attach(c.cv, c.idx));
+    canvases.forEach(c => { c.cv.style.filter = look; c.layer = overlayLayer(c.cv); attach(c.cv, c.idx); });
     holder.replaceChildren(body);
     requestAnimationFrame(draw);
     if (mode === "flicker") timer = setInterval(() => { if (drawing) return; cur = (cur + 1) % frames.length; draw(); }, period);
     modeButtons.forEach(b => b.classList.toggle("toggled", b.dataset.mode === mode));
-    frameButtons.style.display = mode === "single" && frames.length > 1 ? "" : "none";
+    frameRow.style.display = mode === "single" && frames.length > 1 ? "" : "none";
     flickerBar.style.display = mode === "flicker" ? "" : "none";
   }
 
   const modeButtons = [["flicker", "Flicker"], ["side", "Side by side"], ["single", "One at a time"]]
     .filter(([m]) => frames.length > 1 || m === "single")
     .map(([m, label]) => el("button", { type: "button", "data-mode": m, text: label, onclick: () => { mode = m; build(); } }));
-  const frameButtons = el("span", { class: "bar" }, frames.map((f, i) => el("button", { type: "button", text: f.label, onclick: () => { cur = i; draw(); } })));
+  const frameChips = frames.map((f, i) => {
+    const b = el("button", { type: "button", class: "frame-chip", title: `Show ${f.label}`, onclick: () => { cur = i; draw(); } }, imageIcon(), f.label);
+    b.style.setProperty("--chip", f.colour);
+    return b;
+  });
+  const frameRow = el("div", { class: "bar frames" }, frameChips);
+  const showOverlay = overlayToggle(el, frames.some(f => (f.overlay || []).length), () => draw());
   const speed = el("input", { type: "range", min: "150", max: "2000", step: "50", value: String(period) });
   speed.addEventListener("input", () => { period = +speed.value; build(); });
   const flickerBar = el("label", {}, "Frame time", speed);
@@ -364,7 +384,9 @@ export async function view(q, ctx) {
     onclick: () => choose(c.value),
   }, el("b", { text: c.label }), c.detail ? el("small", { text: c.detail }) : null)));
 
-  const out = el("div", {}, el("div", { class: "bar" }, modeButtons, frameButtons, flickerBar), lookBar(el, () => (holder.querySelector(".placement") ? [] : [["", holder, frames.map(f => f.img)]])), holder,
+  // the display window filters the canvases only, so overlay colours stay true
+  const out = el("div", {}, el("div", { class: "bar" }, modeButtons, flickerBar, showOverlay), frameRow,
+    lookBar(el, () => (holder.querySelector(".placement") ? [] : canvases.map(c => ["", c.cv, frames.map(f => f.img)]))), holder,
     el("div", { class: "bar" },
       el("button", { type: "button", text: "Zoom +", onclick: () => zoomAt(1.5, ...centre()) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => zoomAt(1 / 1.5, ...centre()) }),
@@ -377,6 +399,22 @@ export async function view(q, ctx) {
   changed();
   window.addEventListener("resize", draw);
   return out;
+}
+
+// a small picture icon (a frame with a hill and a sun), so frame chips read as images, not actions
+function imageIcon() {
+  const SVG = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of [["rect", { x: 2, y: 4, width: 20, height: 16, rx: 2, fill: "none", stroke: "currentColor", "stroke-width": 2 }],
+    ["circle", { cx: 8, cy: 9, r: 2, fill: "currentColor" }],
+    ["path", { d: "M3 19l6-6 4 4 3-3 5 5z", fill: "currentColor" }]]) {
+    const n = document.createElementNS(SVG, tag);
+    for (const [k, val] of Object.entries(attrs)) n.setAttribute(k, String(val));
+    svg.append(n);
+  }
+  return svg;
 }
 
 function metrics(m, el) {

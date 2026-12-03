@@ -1,10 +1,11 @@
 import { lookBar } from "../look.js";
 import { undoStack } from "../undo.js";
 import { fullscreenToggle } from "../fullscreen.js";
-import { MAGENTA, GREEN, tintCanvas, tintUrl } from "../tint.js";
+import { MAGENTA, GREEN, TINT_NAME, FRAME_A, FRAME_B, tintCanvas, tintUrl } from "../tint.js";
 import { zoomStage } from "../stage.js";
 import { arrowKeys, dragMove, holdButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
-// image_overlap: drag image B (orange) onto image A (blue); rotation too when payload.allow has "rotate".
+// image_overlap: drag image B (green; orange frame) onto image A (magenta; blue frame); rotation too when payload.allow
+// has "rotate". The heading and colour key name the colours from tint.js, so text and view agree.
 // Versions (other placements to judge) show as flicker or one view per version, with "<label> is right" buttons.
 // Transform convention (schema/types/image_overlap.json): B's image in A's image frame, full-res px [dy, dx];
 // B is rotated by `rotate` degrees counter-clockwise on screen about its centre, its unrotated origin at translate.
@@ -211,8 +212,18 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
     colourBtn.classList.toggle("toggled", colour);
     opacity.value = colour ? "1" : "0.5"; imB.style.opacity = opacity.value;
     applySrc();
+    showKey();
   });
   applySrc();
+  // colour key: what A and B look like now (tinted, or plain with their outlines)
+  const key = el("span", { class: "meta colour-key" });
+  function showKey() {
+    const chip = (c, text) => [el("span", { class: "swatch", style: `background:${c}` }), text];
+    key.replaceChildren(...(colour
+      ? [...chip(MAGENTA, ` A ${TINT_NAME[MAGENTA]}  `), ...chip(GREEN, ` B ${TINT_NAME[GREEN]}`)]
+      : [...chip(FRAME_A.colour, ` A ${FRAME_A.name} frame  `), ...chip(FRAME_B.colour, ` B ${FRAME_B.name} frame`)]));
+  }
+  showKey();
   const hide = holdButton(el, { text: "Hold: hide B" }, vis => { imB.style.visibility = vis ? "visible" : "hidden"; });
   const nudgePad = makeNudgePad(el, nudge);
   let rotSlider = null, rotBar = null;
@@ -240,8 +251,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   const precision = () => +(1 / z).toFixed(2);
   const fullBtn = el("button", { type: "button", text: "Full screen" });
   box = el("div", { class: "placement" },
-    el("h3", { text: "Place B (orange frame, green) on A (blue frame, magenta)" }), stage,
-    el("div", { class: "bar" }, readout), rotBar, scaleBar, lookBar(el, () => [["A", imA, [imgA]], ["B", imB, [imgB]]]),
+    el("h3", { text: `Place B (${TINT_NAME[GREEN]}, ${FRAME_B.name} frame) on A (${TINT_NAME[MAGENTA]}, ${FRAME_A.name} frame)` }), stage,
+    el("div", { class: "bar" }, readout, key), rotBar, scaleBar, lookBar(el, () => [["A", imA, [imgA]], ["B", imB, [imgB]]]),
     el("div", { class: "bar" },
       colourBtn, el("label", {}, "B opacity", opacity), hide,
       ...zs.zoomButtons(el), fullBtn,

@@ -182,3 +182,15 @@ table.recent { border-collapse: collapse; width: 100%; }
 table.recent th, table.recent td { text-align: left; vertical-align: top; padding: 4px 8px; border-bottom: 1px solid var(--line, #333); }
 table.recent td.note { max-width: 40ch; white-space: pre-wrap; }
 header.top .lastlink + .nextlink { margin-left: 0; }
+/* overlay layer (overlay.js): an SVG over a view's canvas, and the label tip */
+svg.overlay { position: absolute; pointer-events: none; overflow: hidden; }
+svg.overlay .overlay-label { font: bold 13px system-ui, sans-serif; paint-order: stroke; stroke: rgba(0,0,0,.75); stroke-width: 3px; }
+.overlay-tip { display: block; position: absolute; pointer-events: none; z-index: 5; max-width: 40ch; padding: 4px 8px; border-radius: 6px;
+  background: rgba(0,0,0,.85); color: #fff; font-size: .85rem; white-space: pre-wrap; }
+/* approve_images "One at a time": frame chips, styled as images (an image icon, the frame's colour on the left) */
+.bar.frames button.frame-chip { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; padding: 4px 12px 4px 8px;
+  border-left: 6px solid var(--chip); border-radius: 4px 10px 10px 4px; background: var(--stage); color: #e5e9e7; font-size: .9rem; }
+.bar.frames button.frame-chip svg { width: 18px; height: 18px; flex: none; }
+.bar.frames button.frame-chip.toggled { background: var(--chip); color: #000; font-weight: 700; outline: 2px solid var(--ink); }
+.overlay-tip[hidden] { display: none; }
+.colour-key .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; border: 1px solid #000; }
