@@ -26,12 +26,10 @@ export function zoomStage(stage, { origin, getZ, setZ, layout, fitBox, rightPan 
     setZ(nz); layout(); centreOn(cy, cx);
   }
 
-  // Wheel (James, 2026-12-02): over an image it zooms about the cursor; anywhere else on the stage it scrolls the
-  // page, never the stage itself (pan the stage by its scrollbars or touch). In the workspace layout the page does
-  // not scroll, so the wheel zooms anywhere on the stage.
+  // Wheel: zooms about the cursor anywhere on the stage, over a tile or not (James, 2026-12-03: "the scroll wheel
+  // should zoom regardless of whether the cursor is over a tile or not when the cursor is over the viewer").
   stage.addEventListener("wheel", e => {
     e.preventDefault();
-    if (e.target.tagName !== "IMG" && !document.body.classList.contains("workspace")) { window.scrollBy(0, e.deltaY); return; }
     const [y0, x0] = origin(), z = getZ();
     const r = stage.getBoundingClientRect();
     const fx = (stage.scrollLeft + e.clientX - r.left) / z + x0, fy = (stage.scrollTop + e.clientY - r.top) / z + y0;
