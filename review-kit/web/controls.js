@@ -28,6 +28,18 @@ export function arrowKeys(target, nudge, signal) {
   document.addEventListener("keydown", onKey, { signal });
 }
 
+// A one-letter shortcut that clicks button (unless disabled), on the same terms as arrowKeys: anywhere but a text box,
+// no Ctrl/Alt/Meta, while the button is on the page.
+export function keyButton(letter, button, signal) {
+  const onKey = e => {
+    if (!button.isConnected) { document.removeEventListener("keydown", onKey); return; }
+    if (e.key.toLowerCase() !== letter || e.ctrlKey || e.metaKey || e.altKey || e.repeat || typing(e.target)) return;
+    e.preventDefault();
+    if (!button.disabled) button.click();
+  };
+  document.addEventListener("keydown", onKey, { signal });
+}
+
 // A button that hides something only while held: setVisible(false) on press, setVisible(true) on release.
 export function holdButton(el, attrs, setVisible) {
   const b = el("button", { type: "button", ...attrs });

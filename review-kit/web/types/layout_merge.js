@@ -3,7 +3,7 @@ import { undoStack } from "../undo.js";
 import { fullscreenToggle } from "../fullscreen.js";
 import { MAGENTA, GREEN, tintUrl } from "../tint.js";
 import { zoomStage } from "../stage.js";
-import { arrowKeys, dragMove, holdButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
+import { arrowKeys, dragMove, holdButton, keyButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
 // layout_merge: move the layout's rigid fragments (pieces) relative to each other (James, 2026-12-02: when a tile fits
 // partly in each candidate place, the merge of the tiles underneath is wrong; fix that instead of choosing a place).
 // All pieces share one frame (schema/types/layout_merge.json): full-res px [y, x]; a piece's image origin sits at its
@@ -138,7 +138,7 @@ export async function view(q, ctx) {
     removeBtn.classList.toggle("toggled", allRemoved);
     removeBtn.textContent = allRemoved ? "Keep selected" : "Remove selected";
     groupBtn.disabled = sel.length < 2 && !groupOf.has(selected);
-    groupBtn.textContent = groupOf.has(selected) && sel.every(l => groupOf.get(l) === groupOf.get(selected)) ? "Ungroup" : "Group selected";
+    groupBtn.textContent = groupOf.has(selected) && sel.every(l => groupOf.get(l) === groupOf.get(selected)) ? "Ungroup (G)" : "Group selected (G)";
     multiBtn.classList.toggle("toggled", multiMode);
   }
   function movedLabels() {
@@ -270,8 +270,8 @@ export async function view(q, ctx) {
   const multiBtn = el("button", { type: "button", text: "Multi-select",
     title: "Taps add or remove pieces from the selection (same as Ctrl- or Shift-click)",
     onclick: () => { multiMode = !multiMode; layout(); } });
-  const groupBtn = el("button", { type: "button", text: "Group selected",
-    title: "Selected pieces move as one from now on; a group with a fixed piece is locked in place",
+  const groupBtn = el("button", { type: "button", text: "Group selected (G)",
+    title: "Selected pieces move as one from now on; a group with a fixed piece is locked in place. Shortcut: G",
     onclick: () => {
       const sel = [...selSet()];
       undo.push();
@@ -279,6 +279,7 @@ export async function view(q, ctx) {
       else if (sel.length > 1) sel.forEach(l => groupOf.set(l, sel));
       paint(); layout();
     } });
+  keyButton("g", groupBtn, zs.signal);
   const colourBtn = el("button", { type: "button", class: "toggled", text: "Colour overlay",
     title: "Selected piece green, the others magenta: matching detail turns grey, offsets show coloured fringes" });
   colourBtn.addEventListener("click", () => { colour = !colour; colourBtn.classList.toggle("toggled", colour); paint(); });
