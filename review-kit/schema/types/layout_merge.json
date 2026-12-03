@@ -8,7 +8,7 @@
     "required": ["pieces"],
     "properties": {
       "pieces": {
-        "type": "array", "minItems": 2, "maxItems": 40,
+        "type": "array", "minItems": 2, "maxItems": 200,
         "items": {"type": "object", "required": ["label", "image", "ds", "start"],
                   "properties": {"label": {"type": "string", "maxLength": 100},
                                  "image": {"type": "string"},
