@@ -316,6 +316,13 @@ class Store:
             validate(payload, qtype["payload"], path="$.payload")
         except SchemaError as e:
             raise Invalid(str(e)) from e
+        if q["type"] == "approve_images":
+            # choices[i].frame ties a choice to a frame's colour (James, 2026-12-03): it must name one of the frames
+            labels = {f["label"] for f in payload.get("frames", [])}
+            for i, c in enumerate(payload.get("choices", [])):
+                if "frame" in c and c["frame"] not in labels:
+                    raise Invalid(f"$.payload.choices[{i}].frame: '{c['frame']}' is not a frame label "
+                                  f"({', '.join(sorted(labels))})")
         project = self.projects().get(q["project"])
         if project is None:
             raise Invalid(f"unknown project '{q['project']}': PUT /api/projects/<name> with its title and goal first")

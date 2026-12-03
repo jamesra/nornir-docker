@@ -702,6 +702,23 @@ def test_cut_at_marks_and_needs_work_carry_marks_and_lines(store):
                        "payload": {"frames": [{"label": "v9", "image": "m", "tile_centres": {"1": [1, 2, 3]}}]}}])
 
 
+def test_choice_frame_ties_a_choice_to_a_frame(store):
+    """James, 2026-12-03: a frame's border colour matches the options that pick it; choices[].frame names the frame."""
+    b = blob(store)
+    frames = [{"label": "layout", "image": "m"}, {"label": "relaxed", "image": "m"}]
+    choices = [{"value": "layout", "label": "Layout is right", "frame": "layout"},
+               {"value": "relaxed", "label": "Use the relaxed one", "frame": "relaxed"},
+               {"value": "neither", "label": "Neither"}]
+    [q] = store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
+                         "payload": {"frames": frames, "choices": choices}}])
+    assert [c.get("frame") for c in store.question(qid_int(q))["payload"]["choices"]] == ["layout", "relaxed", None]
+    for bad, why in [({"value": "x", "label": "X", "frame": "fixed"}, "not a frame label"),
+                     ({"value": "x", "label": "X", "frame": 3}, "frame")]:
+        with pytest.raises(Invalid, match=why):
+            store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
+                           "payload": {"frames": frames, "choices": [bad]}}])
+
+
 def test_frame_overlay_shapes_checked(store):
     """James, 2026-12-03, q000701: frames may carry an overlay of shapes (e.g. seams that got worse or better)."""
     b = blob(store)

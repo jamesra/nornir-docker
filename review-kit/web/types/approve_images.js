@@ -1,5 +1,6 @@
 import { lookBar } from "../look.js";
 import { overlayLayer, overlayToggle } from "../overlay.js";
+import { frameColours, paintFrame, choiceFrame, drawFrameLabel } from "../frames.js";
 // approve_images: flicker / side by side / one at a time, all frames sharing one pan and zoom (drag, wheel, pinch).
 // A metrics table from payload.metrics. Close-up: press it, then tap a spot; the answer carries the full-res point
 // in that frame and the visible radius, and the question stays open until the agent's follow-up is answered.
@@ -16,12 +17,15 @@ import { overlayLayer, overlayToggle } from "../overlay.js";
 // One at a time (James, 2026-12-03, q000701): the frames are chips on their own row, each with an image icon and its
 // frame colour (also beside the label on the view); the shown one is filled. frames[i].overlay: shapes drawn over that
 // frame by overlay.js (seams that got worse or better, ...), with a "Show overlay" box.
-const FRAME_COLOURS = ["#ff9800", "#4fc3f7", "#ce93d8", "#81c784", "#f48fb1", "#fff176", "#bcaaa4", "#80cbc4"];
+// Frame colours (James, 2026-12-03, frames.js): the view's border is the shown frame's colour (each panel its own in
+// side by side), and so are its chip, its corner label and the answer options tied to it (choices[i].frame, or the
+// one frame label a choice names).
 
 export async function view(q, ctx) {
   const { el } = ctx;
   const p = q.payload;
-  const frames = await Promise.all(p.frames.map(async (f, i) => ({ ...f, ds: f.ds || 1, colour: FRAME_COLOURS[i % FRAME_COLOURS.length],
+  const colours = frameColours(p.frames.map(f => f.label));
+  const frames = await Promise.all(p.frames.map(async f => ({ ...f, ds: f.ds || 1, style: colours.get(f.label), colour: colours.get(f.label).colour,
     img: await ctx.loadImage(ctx.imageUrl(f.image)) })));
   const W0 = Math.max(...frames.map(f => f.img.naturalWidth * f.ds)), H0 = Math.max(...frames.map(f => f.img.naturalHeight * f.ds));
   const v = { cx: W0 / 2, cy: H0 / 2, s: 0 };   // full-res centre and screen px per full-res px (0: fit on first draw)
@@ -37,7 +41,7 @@ export async function view(q, ctx) {
 
   function draw() {
     frameChips.forEach((b, i) => b.classList.toggle("toggled", i === cur));
-    canvases.forEach(({ cv, idx, layer }) => {
+    canvases.forEach(({ cv, idx, layer, wrap }) => {
       const r = cv.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
@@ -46,6 +50,8 @@ export async function view(q, ctx) {
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.fillStyle = "#000"; g.fillRect(0, 0, cv.width, cv.height);
       const f = frames[idx === null ? cur : idx];
+      paintFrame(wrap, f.style);
+      wrap.dataset.frame = f.label;
       const k = v.s * dpr;
       g.imageSmoothingEnabled = v.s * f.ds < 2;
       g.setTransform(k * f.ds, 0, 0, k * f.ds, cv.width / 2 - v.cx * k, cv.height / 2 - v.cy * k);
@@ -85,11 +91,7 @@ export async function view(q, ctx) {
         g.arc(cv.width / 2 + (mark.point[1] - v.cx) * k, cv.height / 2 + (mark.point[0] - v.cy) * k, Math.max(8 * dpr, mark.radius * k), 0, 7);
         g.stroke();
       }
-      g.font = `bold ${16 * dpr}px system-ui, sans-serif`;
-      const label = f.label;
-      g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(6 * dpr, 6 * dpr, g.measureText(label).width + 18 * dpr, 26 * dpr);
-      g.fillStyle = f.colour; g.fillRect(6 * dpr, 6 * dpr, 6 * dpr, 26 * dpr);   // the frame's chip colour
-      g.fillStyle = "#ffeb3b"; g.fillText(label, 18 * dpr, 25 * dpr);
+      drawFrameLabel(g, f.label, f.style, 16, dpr);   // the frame's colour, as its chip and border
       layer.draw(f.overlay, ([y, x]) => [r.width / 2 + (x - v.cx) * v.s, r.height / 2 + (y - v.cy) * v.s], v.s);
     });
   }
@@ -161,12 +163,16 @@ export async function view(q, ctx) {
     clearInterval(timer); timer = null;
     const look = canvases.length ? canvases[0].cv.style.filter : "";   // the display window moves to the new canvases
     let body;
+    // each canvas sits in a frame-view box whose border is its frame's colour (outside the canvas, so the display
+    // window's filter leaves it true)
     if (mode === "side") {
       canvases = frames.map((f, i) => ({ cv: el("canvas", { class: "view pan" + (closeup || marking || lining ? " closeup" : "") }), idx: i }));
-      body = el("div", { class: "pairs" }, canvases.map(c => el("figure", {}, c.cv)));
+      canvases.forEach(c => { c.wrap = el("figure", { class: "frame-view" }, c.cv); });
+      body = el("div", { class: "pairs" }, canvases.map(c => c.wrap));
     } else {
       canvases = [{ cv: el("canvas", { class: "view pan" + (closeup || marking || lining ? " closeup" : "") }), idx: null }];
-      body = canvases[0].cv;
+      canvases[0].wrap = el("div", { class: "frame-view" }, canvases[0].cv);
+      body = canvases[0].wrap;
     }
     canvases.forEach(c => { c.cv.style.filter = look; c.layer = overlayLayer(c.cv); attach(c.cv, c.idx); });
     holder.replaceChildren(body);
@@ -183,6 +189,8 @@ export async function view(q, ctx) {
   const frameChips = frames.map((f, i) => {
     const b = el("button", { type: "button", class: "frame-chip", title: `Show ${f.label}`, onclick: () => { cur = i; draw(); } }, imageIcon(), f.label);
     b.style.setProperty("--chip", f.colour);
+    paintFrame(b, f.style);
+    b.dataset.frame = f.label;
     return b;
   });
   const frameRow = el("div", { class: "bar frames" }, frameChips);
@@ -381,11 +389,17 @@ export async function view(q, ctx) {
     }
     return ctx.answer(value);
   }
-  const answerBar = el("div", { class: "options" }, choices.map(c => el("button", {
-    type: "button", "data-choice": c.value,
-    class: (c.value === "approve" ? "primary " : "") + (chosen === c.value || (c.value === "none fits" && chosen === "placed") ? "chosen" : ""),
-    onclick: () => choose(c.value),
-  }, el("b", { text: c.label }), c.detail ? el("small", { text: c.detail }) : null)));
+  const answerBar = el("div", { class: "options" }, choices.map(c => {
+    const b = el("button", {
+      type: "button", "data-choice": c.value,
+      class: (c.value === "approve" ? "primary " : "") + (chosen === c.value || (c.value === "none fits" && chosen === "placed") ? "chosen" : ""),
+      onclick: () => choose(c.value),
+    }, el("b", { text: c.label }), c.detail ? el("small", { text: c.detail }) : null);
+    // a choice tied to a frame (choices[i].frame, or the one frame label it names) wears that frame's colour
+    const fl = (p.choices || []).includes(c) ? choiceFrame(c, colours) : null;
+    if (fl) { b.classList.add("framed"); paintFrame(b, colours.get(fl)); b.dataset.frame = fl; }
+    return b;
+  }));
 
   // the display window filters the canvases only, so overlay colours stay true
   const out = el("div", {}, el("div", { class: "bar" }, modeButtons, flickerBar, showOverlay), frameRow,

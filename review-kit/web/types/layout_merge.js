@@ -3,18 +3,22 @@ import { undoStack } from "../undo.js";
 import { fullscreenToggle } from "../fullscreen.js";
 import { MAGENTA, GREEN, tintUrl } from "../tint.js";
 import { zoomStage } from "../stage.js";
+import { frameColours, paintFrame, drawFrameLabel } from "../frames.js";
 import { arrowKeys, dragMove, holdButton, keyButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
 // layout_merge: move the layout's rigid fragments (pieces) relative to each other (James, 2026-12-02: when a tile fits
 // partly in each candidate place, the merge of the tiles underneath is wrong; fix that instead of choosing a place).
 // All pieces share one frame (schema/types/layout_merge.json): full-res px [y, x]; a piece's image origin sits at its
 // start, or at a version's offset. The selected piece is green, the others magenta, added together: where they match
 // the overlap is grey, any offset shows as magenta and green fringes (the image_overlap convention).
+// Each version has a colour (frames.js, James 2026-12-03): the versions view's border while it shows, its label on
+// the view, its "is right" button and the "Start from" box while it is chosen.
 const round = p => p.map(Math.round);
 
 export async function view(q, ctx) {
   const { el } = ctx;
   const p = q.payload;
   const versions = p.versions || [];
+  const colours = frameColours(versions.map(v => v.label));
   const imgs = await Promise.all(p.pieces.map(pc => ctx.loadImage(ctx.imageUrl(pc.image))));
   const pieces = p.pieces.map((pc, i) => ({ ...pc, img: imgs[i], h: imgs[i].naturalHeight * pc.ds, w: imgs[i].naturalWidth * pc.ds,
     hiresState: null }));
@@ -34,7 +38,7 @@ export async function view(q, ctx) {
   y0 -= margin; x0 -= margin; y1 += margin; x1 += margin;
 
   const out = el("div");
-  if (versions.length) out.append(versionsView(q, ctx, pieces, versions, { y0, x0, y1, x1 }, d => withMarks(d)));
+  if (versions.length) out.append(versionsView(q, ctx, pieces, versions, { y0, x0, y1, x1 }, d => withMarks(d), colours));
 
   const movable = pieces.filter(pc => !pc.fixed);
   let selected = movable.length ? movable[0].label : null;
@@ -73,7 +77,7 @@ export async function view(q, ctx) {
              marks: marks.map(m => ({ piece: m.piece, local: m.local.slice() })) }),
     st => {
       from = st.from;
-      if (startFrom) startFrom.value = from || "";
+      if (startFrom) { startFrom.value = from || ""; paintStart(); }
       st.pos.forEach(([k, o]) => pos.set(k, o.slice()));
       removed.clear(); st.removed.forEach(l => removed.add(l));
       groupOf.clear(); st.groups.forEach(g => g.forEach(l => groupOf.set(l, g)));
@@ -361,10 +365,13 @@ export async function view(q, ctx) {
     vis => selSet().forEach(l => { byLabel.get(l).el.style.visibility = vis ? "visible" : "hidden"; }));
   const nudgePad = makeNudgePad(el, nudge);
   const startFrom = versions.length ? el("select", {}, el("option", { value: "", text: "Start from: question start" }),
-    versions.map(v => el("option", { value: v.label, text: `Start from: ${v.label}` }))) : null;
+    versions.map(v => el("option", { value: v.label, "data-frame": v.label, text: `Start from: ${v.label}` }))) : null;
+  // the box wears the chosen version's colour (none for the question start)
+  function paintStart() { if (startFrom) { startFrom.classList.add("framed"); paintFrame(startFrom, from ? colours.get(from) : null); } }
   if (startFrom) {
     startFrom.value = from || "";
-    startFrom.addEventListener("change", () => { undo.push(); from = startFrom.value || null; base().forEach((o, k) => pos.set(k, o)); layout(); });
+    paintStart();
+    startFrom.addEventListener("change", () => { undo.push(); from = startFrom.value || null; paintStart(); base().forEach((o, k) => pos.set(k, o)); layout(); });
   }
   const resetBtn = el("button", { type: "button", text: "Reset", onclick: () => { undo.push(); base().forEach((o, k) => pos.set(k, o)); layout(); } });
   const chosen = ctx.latest && ctx.latest.answer;
@@ -398,7 +405,7 @@ export async function view(q, ctx) {
 }
 
 // ---- versions: flicker the whole layout between versions, or one view per version -------------------------------
-function drawLayout(canvas, pieces, offsets, reg, label, maxPx, focus) {
+function drawLayout(canvas, pieces, offsets, reg, label, maxPx, focus, style) {
   const k = (maxPx || 1000) / Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
   canvas.width = Math.round((reg.x1 - reg.x0) * k);
   canvas.height = Math.round((reg.y1 - reg.y0) * k);
@@ -412,11 +419,7 @@ function drawLayout(canvas, pieces, offsets, reg, label, maxPx, focus) {
     g.lineWidth = 3; g.strokeStyle = "#ffeb3b";
     g.beginPath(); g.arc((focus.point[1] - reg.x0) * k, (focus.point[0] - reg.y0) * k, 300 * k, 0, 2 * Math.PI); g.stroke();
   }
-  if (label) {
-    g.font = "bold 28px system-ui, sans-serif";
-    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(8, 8, g.measureText(label).width + 16, 40);
-    g.fillStyle = "#ffeb3b"; g.fillText(label, 16, 38);
-  }
+  if (label) drawFrameLabel(g, label, style, 28);
 }
 
 function canvasPx(holder, n) {
@@ -424,7 +427,7 @@ function canvasPx(holder, n) {
   return Math.max(1000, Math.min(2400, Math.round(w)));
 }
 
-function versionsView(q, ctx, pieces, versions, reg, withMarks) {  // withMarks: the placement view's seam marks
+function versionsView(q, ctx, pieces, versions, reg, withMarks, colours) {  // withMarks: the placement view's seam marks
   const { el } = ctx;
   const focus = q.payload.focus;
   let show = "flicker", i = 0, timer = null, period = 1500;
@@ -433,16 +436,20 @@ function versionsView(q, ctx, pieces, versions, reg, withMarks) {  // withMarks:
   function build() {
     clearInterval(timer); timer = null;
     if (show === "flicker") {
-      const cv = el("canvas", { class: "view" });
-      const draw = () => drawLayout(cv, pieces, at(versions[i]), reg, versions[i].label, canvasPx(holder), focus);
+      const cv = el("canvas", { class: "view" }), wrap = el("div", { class: "frame-view" }, cv);
+      const draw = () => {
+        const v = versions[i];
+        drawLayout(cv, pieces, at(v), reg, v.label, canvasPx(holder), focus, colours.get(v.label));
+        paintFrame(wrap, colours.get(v.label)); wrap.dataset.frame = v.label;
+      };
       draw();
       if (versions.length > 1) timer = setInterval(() => { i = (i + 1) % versions.length; draw(); }, period);
-      holder.replaceChildren(cv);
+      holder.replaceChildren(wrap);
     } else {
       holder.replaceChildren(el("div", { class: "pairs" }, versions.map(v => {
         const cv = el("canvas", { class: "view" });
-        drawLayout(cv, pieces, at(v), reg, v.label, canvasPx(holder, versions.length), focus);
-        return el("figure", {}, cv, el("figcaption", { text: v.label }));
+        drawLayout(cv, pieces, at(v), reg, v.label, canvasPx(holder, versions.length), focus, colours.get(v.label));
+        return paintFrame(el("figure", { class: "frame-view", "data-frame": v.label }, cv, el("figcaption", { text: v.label })), colours.get(v.label));
       })));
     }
     showButtons.forEach(b => b.classList.toggle("toggled", b.dataset.show === show));
@@ -452,11 +459,11 @@ function versionsView(q, ctx, pieces, versions, reg, withMarks) {  // withMarks:
   const speed = el("input", { type: "range", min: "150", max: "2000", step: "50", value: String(period) });
   speed.addEventListener("input", () => { period = +speed.value; build(); });
   const latest = ctx.latest;
-  const pick = versions.map(v => el("button", {
-    type: "button", "data-choice": "version", "data-label": v.label,
-    class: latest && latest.answer === "version" && latest.data.label === v.label ? "chosen" : null,
+  const pick = versions.map(v => paintFrame(el("button", {
+    type: "button", "data-choice": "version", "data-label": v.label, "data-frame": v.label,
+    class: "framed" + (latest && latest.answer === "version" && latest.data.label === v.label ? " chosen" : ""),
     text: `${v.label} is right`, onclick: () => ctx.answer("version", withMarks({ label: v.label })),
-  }));
+  }), colours.get(v.label)));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
     el("div", { class: "bar" }, showButtons, el("label", {}, "Frame time", speed)), lookBar(el, () => [["", holder, pieces.map(x => x.img)]]), holder, el("div", { class: "bar" }, pick));
   build();

@@ -3,10 +3,13 @@ import { undoStack } from "../undo.js";
 import { fullscreenToggle } from "../fullscreen.js";
 import { MAGENTA, GREEN, TINT_NAME, FRAME_A, FRAME_B, tintCanvas, tintUrl } from "../tint.js";
 import { zoomStage } from "../stage.js";
+import { frameColours, paintFrame, drawFrameLabel } from "../frames.js";
 import { arrowKeys, dragMove, holdButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
 // image_overlap: drag image B (green; orange frame) onto image A (magenta; blue frame); rotation too when payload.allow
 // has "rotate". The heading and colour key name the colours from tint.js, so text and view agree.
 // Versions (other placements to judge) show as flicker or one view per version, with "<label> is right" buttons.
+// Each version has a colour (frames.js, James 2026-12-03): the view's border while it shows, its label on the view and
+// its "is right" button. A and B keep their own blue and orange tile outlines; those mark tiles, not versions.
 // Transform convention (schema/types/image_overlap.json): B's image in A's image frame, full-res px [dy, dx];
 // B is rotated by `rotate` degrees counter-clockwise on screen about its centre, its unrotated origin at translate.
 
@@ -322,7 +325,7 @@ function region(versions, { ah, aw, bh, bw }) {
   return { y0, x0, y1, x1 };
 }
 
-function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx) {
+function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx, style) {
   const k = (maxPx || 1000) / Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
   canvas.width = Math.round((reg.x1 - reg.x0) * k);
   canvas.height = Math.round((reg.y1 - reg.y0) * k);
@@ -342,11 +345,7 @@ function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx) {
     g.lineWidth = 2; g.strokeStyle = "#ffb000"; g.strokeRect(...rb); g.restore();
   };
   if (mode === "a") { drawB(1); drawA(); } else if (mode === "blend") { drawA(); drawB(0.5); } else { drawA(); drawB(1); }
-  if (label) {
-    g.font = "bold 28px system-ui, sans-serif";
-    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(8, 8, g.measureText(label).width + 16, 40);
-    g.fillStyle = "#ffeb3b"; g.fillText(label, 16, 38);
-  }
+  if (label) drawFrameLabel(g, label, style, 28);
 }
 
 // Canvas resolution: the holder's width in device px (one view per version shares it), 1000 to 2400.
@@ -359,22 +358,27 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
   const { el } = ctx;
   const versions = q.payload.versions;
   const reg = region(versions, sizes);
+  const colours = frameColours(versions.map(v => v.label));
   let mode = "colour", show = "flicker", i = 0, timer = null, period = 1500;
   const holder = el("div");
   function build() {
     clearInterval(timer); timer = null;
     if (show === "flicker") {
-      const cv = el("canvas", { class: "view" });
-      const draw = () => drawPair(cv, imgA, imgB, sizes, reg, versions[i].transform, mode, versions[i].label, canvasPx(holder));
+      const cv = el("canvas", { class: "view" }), wrap = el("div", { class: "frame-view" }, cv);
+      const draw = () => {
+        const v = versions[i];
+        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder), colours.get(v.label));
+        paintFrame(wrap, colours.get(v.label)); wrap.dataset.frame = v.label;
+      };
       draw();
       if (versions.length > 1) timer = setInterval(() => { i = (i + 1) % versions.length; draw(); }, period);
-      holder.replaceChildren(cv);
+      holder.replaceChildren(wrap);
     } else {
       holder.replaceChildren(el("div", { class: "pairs" }, versions.map(v => {
         const cv = el("canvas", { class: "view" });
-        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder, versions.length));
+        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder, versions.length), colours.get(v.label));
         const t = v.transform;
-        return el("figure", {}, cv, el("figcaption", { text: `${v.label}: B at dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${t.rotate}°` : ""}${t.scale && t.scale !== 1 ? `, scale ${t.scale}` : ""}` }));
+        return paintFrame(el("figure", { class: "frame-view", "data-frame": v.label }, cv, el("figcaption", { text: `${v.label}: B at dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${t.rotate}°` : ""}${t.scale && t.scale !== 1 ? `, scale ${t.scale}` : ""}` })), colours.get(v.label));
       })));
     }
     showButtons.forEach(b => b.classList.toggle("toggled", b.dataset.show === show));
@@ -388,10 +392,11 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
   const speed = el("input", { type: "range", min: "150", max: "2000", step: "50", value: String(period) });
   speed.addEventListener("input", () => { period = +speed.value; build(); });
   const latest = ctx.latest;
-  const pick = versions.map(v => el("button", {
-    type: "button", "data-choice": "version", "data-label": v.label, class: latest && latest.answer === "version" && latest.data.label === v.label ? "chosen" : null,
+  const pick = versions.map(v => paintFrame(el("button", {
+    type: "button", "data-choice": "version", "data-label": v.label, "data-frame": v.label,
+    class: "framed" + (latest && latest.answer === "version" && latest.data.label === v.label ? " chosen" : ""),
     text: `${v.label} is right`, onclick: () => ctx.answer("version", shared.withMarks({ label: v.label })),
-  }));
+  }), colours.get(v.label)));
   pick.push(el("button", { type: "button", "data-choice": "all wrong", class: latest && latest.answer === "all wrong" ? "chosen" : null,
     text: "All versions wrong", onclick: () => ctx.answer("all wrong", shared.withMarks(undefined)) }));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),

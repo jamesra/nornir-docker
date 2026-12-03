@@ -194,3 +194,12 @@ svg.overlay .overlay-label { font: bold 13px system-ui, sans-serif; paint-order:
 .bar.frames button.frame-chip.toggled { background: var(--chip); color: #000; font-weight: 700; outline: 2px solid var(--ink); }
 .overlay-tip[hidden] { display: none; }
 .colour-key .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; border: 1px solid #000; }
+/* frame colours (frames.js, James 2026-12-03): a view's border is the colour of the frame or version it shows; chips,
+   version buttons, "Start from" and answer options tied to a frame wear the same colour on the left */
+.frame-view { border: 4px solid var(--frame, transparent); border-radius: 8px; margin: 0; min-width: 0; }
+.frame-view.frame-dashed { border-style: dashed; }
+.frame-view > canvas.view { border-radius: 4px; }
+button.framed, select.framed { border-left: 8px solid var(--frame, var(--line)); }
+button.framed.frame-dashed, select.framed.frame-dashed, .bar.frames button.frame-chip.frame-dashed { border-left-style: dashed; }
+.ws-view .frame-view { height: 100%; }
+.ws-view .pairs figure.frame-view { min-height: 0; }
