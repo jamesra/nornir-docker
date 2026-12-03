@@ -1,6 +1,9 @@
 import { lookBar } from "../look.js";
 import { undoStack } from "../undo.js";
 import { fullscreenToggle } from "../fullscreen.js";
+import { MAGENTA, GREEN, tintCanvas, tintUrl } from "../tint.js";
+import { zoomStage } from "../stage.js";
+import { arrowKeys, dragMove, holdButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
 // image_overlap: drag image B (orange) onto image A (blue); rotation too when payload.allow has "rotate".
 // Versions (other placements to judge) show as flicker or one view per version, with "<label> is right" buttons.
 // Transform convention (schema/types/image_overlap.json): B's image in A's image frame, full-res px [dy, dx];
@@ -8,41 +11,6 @@ import { fullscreenToggle } from "../fullscreen.js";
 
 // A frame may carry "hires": {"image", "ds"}, a finer copy of the same image. The views start with the normal image
 // and switch to the finer one once they draw it at more than 3/4 of its own pixels ("if there is room").
-
-// Colour overlay (James, 2026-12-01): A magenta, B green, added together. Where they match the overlap is grey;
-// any offset shows as magenta and green fringes.
-const MAGENTA = "#ff00ff", GREEN = "#00ff00";
-const tintCache = new Map();
-
-// A canvas holding img multiplied by colour (keeps grey levels in that colour's channels).
-function tintCanvas(img, colour) {
-  const key = img.src + "|" + colour;
-  if (!tintCache.has(key)) {
-    const c = document.createElement("canvas");
-    c.width = img.naturalWidth; c.height = img.naturalHeight;
-    const g = c.getContext("2d");
-    g.drawImage(img, 0, 0);
-    g.globalCompositeOperation = "multiply";
-    g.fillStyle = colour; g.fillRect(0, 0, c.width, c.height);
-    // Keep the image's own transparency: a fragment of several tiles is transparent outside its tiles.
-    g.globalCompositeOperation = "destination-in";
-    g.drawImage(img, 0, 0);
-    tintCache.set(key, { canvas: c, url: null });
-  }
-  return tintCache.get(key);
-}
-
-// Object URL of the tinted image (for <img>), made once per image and colour.
-function tintUrl(img, colour) {
-  const t = tintCanvas(img, colour);
-  // A linked image from another host taints the canvas (no read-back): show it untinted then.
-  if (!t.url) {
-    t.url = new Promise(resolve => {
-      try { t.canvas.toBlob(b => resolve(b ? URL.createObjectURL(b) : img.src), "image/png"); } catch { resolve(img.src); }
-    });
-  }
-  return t.url;
-}
 
 function frameSize(f, img) { return [img.naturalHeight * f.ds, img.naturalWidth * f.ds]; }
 
@@ -170,7 +138,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   }
   // Zoom so both tiles fit whole on the stage at the current placement, and centre on them (James, 2026-12-02:
   // "make sure both tiles can fit on the screen"; it used to zoom to the overlap).
-  function fit() {
+  function fitBox() {
     // B turns about its centre, so use its rotated extent.
     const t = rot * Math.PI / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
     const hx = (c * bw + s * bh) / 2, hy = (s * bw + c * bh) / 2, bcx = off[1] + bw / 2, bcy = off[0] + bh / 2;
@@ -182,67 +150,18 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
       ux0 = Math.max(ux0, bcx - hx - m); ux1 = Math.min(ux1, bcx + hx + m);
       uy0 = Math.max(uy0, bcy - hy - m); uy1 = Math.min(uy1, bcy + hy + m);
     }
-    z = 0.95 * Math.min((stage.clientWidth || 600) / (ux1 - ux0), (stage.clientHeight || 400) / (uy1 - uy0));
-    layout();
-    centreOn((uy0 + uy1) / 2, (ux0 + ux1) / 2);
+    return [uy0, ux0, uy1, ux1];
   }
-  function centreOn(fy, fx) {
-    stage.scrollLeft = (fx - x0) * z - stage.clientWidth / 2;
-    stage.scrollTop = (fy - y0) * z - stage.clientHeight / 2;
-  }
-  function setZoom(nz) {
-    const cx = (stage.scrollLeft + stage.clientWidth / 2) / z + x0, cy = (stage.scrollTop + stage.clientHeight / 2) / z + y0;
-    z = nz; layout(); centreOn(cy, cx);
-  }
+  const zs = zoomStage(stage, { origin: () => [y0, x0], getZ: () => z, setZ: v => { z = v; }, layout, fitBox });
+  const fit = zs.fit;
 
-  // Wheel (James, 2026-12-02): over an image it zooms about the cursor; anywhere else on the stage it scrolls the
-  // page, never the stage itself (pan the stage by its scrollbars or touch).
-  stage.addEventListener("wheel", e => {
-    e.preventDefault();
-    // in the workspace layout the page does not scroll, so the wheel zooms anywhere on the stage
-    if (e.target.tagName !== "IMG" && !document.body.classList.contains("workspace")) { window.scrollBy(0, e.deltaY); return; }
-    const r = stage.getBoundingClientRect();
-    const fx = (stage.scrollLeft + e.clientX - r.left) / z + x0, fy = (stage.scrollTop + e.clientY - r.top) / z + y0;
-    z *= Math.exp(-e.deltaY / 400);
-    layout();
-    stage.scrollLeft = (fx - x0) * z - (e.clientX - r.left);
-    stage.scrollTop = (fy - y0) * z - (e.clientY - r.top);
-  }, { passive: false });
-
-  // Middle button (James, 2026-12-02): drag pans the whole view, the frames and everything in them together.
-  let pan = null;
-  stage.addEventListener("pointerdown", e => {
-    if (e.button !== 1) return;
-    e.preventDefault(); e.stopPropagation();
-    stage.setPointerCapture(e.pointerId);
-    pan = { id: e.pointerId, x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
-  }, true);
-  stage.addEventListener("pointermove", e => {
-    if (!pan || e.pointerId !== pan.id) return;
-    stage.scrollLeft = pan.left - (e.clientX - pan.x);
-    stage.scrollTop = pan.top - (e.clientY - pan.y);
-  });
-  const endPan = e => { if (pan && e.pointerId === pan.id) pan = null; };
-  stage.addEventListener("pointerup", endPan);
-  stage.addEventListener("pointercancel", endPan);
-  stage.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll cursor
-
-  let drag = null;
-  imB.addEventListener("pointerdown", e => { if (e.button !== 0) return; e.preventDefault(); imB.setPointerCapture(e.pointerId); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, off: off.slice(), pushed: false }; });
-  imB.addEventListener("pointermove", e => {
-    if (!drag || e.pointerId !== drag.id) return;
-    if (!drag.pushed) { undo.push(); drag.pushed = true; }  // one undo step per drag
-    off = [drag.off[0] + (e.clientY - drag.y) / z, drag.off[1] + (e.clientX - drag.x) / z];
-    layout();
-  });
-  const endDrag = e => { if (drag && e.pointerId === drag.id) drag = null; };
-  imB.addEventListener("pointerup", endDrag);
-  imB.addEventListener("pointercancel", endDrag);
-  function nudge(dy, dx) { const step = Math.max(1, Math.round(2 / z)); undo.push(); off = [off[0] + dy * step, off[1] + dx * step]; layout(); }
-  imB.addEventListener("keydown", e => {
-    const k = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
-    if (k) { e.preventDefault(); nudge(k[0] * (e.shiftKey ? 10 : 1), k[1] * (e.shiftKey ? 10 : 1)); }
-  });
+  let dragFrom = null;
+  dragMove(imB, {
+    begin: e => { if (e.button !== 0) return false; dragFrom = off.slice(); return true; },
+    move: (dy, dx) => { off = [dragFrom[0] + dy / z, dragFrom[1] + dx / z]; layout(); },
+  }, undo, zs.signal);
+  function nudge(dy, dx) { const step = nudgeStep(z); undo.push(); off = [off[0] + dy * step, off[1] + dx * step]; layout(); }
+  arrowKeys(imB, nudge, zs.signal);
 
   const opacity = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1" });
   opacity.addEventListener("input", () => { imB.style.opacity = opacity.value; });
@@ -256,15 +175,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
     applySrc();
   });
   applySrc();
-  const hide = el("button", { type: "button", text: "Hold: hide B" });
-  const show = vis => { imB.style.visibility = vis ? "visible" : "hidden"; };
-  hide.addEventListener("pointerdown", () => show(false));
-  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => hide.addEventListener(ev, () => show(true)));
-  const nudgePad = el("div", { class: "nudge" },
-    el("span"), el("button", { type: "button", text: "↑", onclick: () => nudge(-1, 0) }), el("span"),
-    el("button", { type: "button", text: "←", onclick: () => nudge(0, -1) }), el("span"),
-    el("button", { type: "button", text: "→", onclick: () => nudge(0, 1) }),
-    el("span"), el("button", { type: "button", text: "↓", onclick: () => nudge(1, 0) }), el("span"));
+  const hide = holdButton(el, { text: "Hold: hide B" }, vis => { imB.style.visibility = vis ? "visible" : "hidden"; });
+  const nudgePad = makeNudgePad(el, nudge);
   let rotSlider = null, rotBar = null;
   if (rotatable) {
     rotSlider = el("input", { type: "range", min: "-180", max: "180", step: "0.1", value: String(rot) });
@@ -286,9 +198,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
     el("div", { class: "bar" }, readout), rotBar, lookBar(el, () => [world]),
     el("div", { class: "bar" },
       colourBtn, el("label", {}, "B opacity", opacity), hide,
-      el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
-      el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
-      el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn,
+      ...zs.zoomButtons(el), fullBtn,
       el("button", { type: "button", text: "Reset", onclick: () => { undo.push(); const t = initial(); off = t.translate.slice(); rot = +(t.rotate || 0); layout(); } }),
       ...undo.buttons(el), nudgePad),
     el("div", { class: "bar answers" },
@@ -308,7 +218,6 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   // Full screen: the placement box fills the screen (CSS .placement:fullscreen) and refits; falls back to a
   // fixed overlay where the Fullscreen API is missing (iPhone Safari).
   fullscreenToggle(box, fullBtn, fit, ctx.footer);
-  stage.refit = fit;  // the page calls it after moving the stage into the workspace layout
   requestAnimationFrame(fit);
   return box;
 }

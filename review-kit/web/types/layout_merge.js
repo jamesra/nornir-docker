@@ -1,34 +1,14 @@
 import { lookBar } from "../look.js";
 import { undoStack } from "../undo.js";
 import { fullscreenToggle } from "../fullscreen.js";
+import { MAGENTA, GREEN, tintUrl } from "../tint.js";
+import { zoomStage } from "../stage.js";
+import { arrowKeys, dragMove, holdButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
 // layout_merge: move the layout's rigid fragments (pieces) relative to each other (James, 2026-12-02: when a tile fits
 // partly in each candidate place, the merge of the tiles underneath is wrong; fix that instead of choosing a place).
 // All pieces share one frame (schema/types/layout_merge.json): full-res px [y, x]; a piece's image origin sits at its
 // start, or at a version's offset. The selected piece is green, the others magenta, added together: where they match
 // the overlap is grey, any offset shows as magenta and green fringes (the image_overlap convention).
-const MAGENTA = "#ff00ff", GREEN = "#00ff00";
-const tintCache = new Map();
-
-// Object URL of img multiplied by colour, keeping its transparency (a piece is transparent outside its tiles).
-function tintUrl(img, colour) {
-  const key = img.src + "|" + colour;
-  if (!tintCache.has(key)) {
-    tintCache.set(key, new Promise(resolve => {
-      const c = document.createElement("canvas");
-      c.width = img.naturalWidth; c.height = img.naturalHeight;
-      const g = c.getContext("2d");
-      g.drawImage(img, 0, 0);
-      g.globalCompositeOperation = "multiply";
-      g.fillStyle = colour; g.fillRect(0, 0, c.width, c.height);
-      g.globalCompositeOperation = "destination-in";
-      g.drawImage(img, 0, 0);
-      // A linked image from another host taints the canvas (no read-back): show it untinted then.
-      try { c.toBlob(b => resolve(b ? URL.createObjectURL(b) : img.src), "image/png"); } catch { resolve(img.src); }
-    }));
-  }
-  return tintCache.get(key);
-}
-
 const round = p => p.map(Math.round);
 
 export async function view(q, ctx) {
@@ -164,21 +144,14 @@ export async function view(q, ctx) {
     const b = base();
     return pieces.filter(pc => round(pos.get(pc.label)).join() !== round(b.get(pc.label)).join()).map(pc => pc.label);
   }
-  function centreOn(fy, fx) {
-    stage.scrollLeft = (fx - x0) * z - stage.clientWidth / 2;
-    stage.scrollTop = (fy - y0) * z - stage.clientHeight / 2;
-  }
   // Fit every piece at its current place on the stage.
-  function fit() {
+  function fitBox() {
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
     for (const pc of pieces) { const [py, px] = pos.get(pc.label); a = Math.min(a, py); b = Math.min(b, px); c = Math.max(c, py + pc.h); d = Math.max(d, px + pc.w); }
-    z = 0.95 * Math.min((stage.clientWidth || 600) / (d - b), (stage.clientHeight || 400) / (c - a));
-    layout(); centreOn((a + c) / 2, (b + d) / 2);
+    return [a, b, c, d];
   }
-  function setZoom(nz) {
-    const cx = (stage.scrollLeft + stage.clientWidth / 2) / z + x0, cy = (stage.scrollTop + stage.clientHeight / 2) / z + y0;
-    z = nz; layout(); centreOn(cy, cx);
-  }
+  const zs = zoomStage(stage, { origin: () => [y0, x0], getZ: () => z, setZ: v => { z = v; }, layout, fitBox });
+  const fit = zs.fit;
   function select(label) { selected = label; multi.clear(); paint(); layout(); }
   // Add or take a piece out of the selection (Ctrl/Shift-click, or any tap in Multi-select mode).
   function toggleSel(label) {
@@ -190,42 +163,9 @@ export async function view(q, ctx) {
     paint(); layout();
   }
 
-  // Middle button (James, 2026-12-02): drag pans the whole view, the frames and everything in them together.
-  let pan = null;
-  stage.addEventListener("pointerdown", e => {
-    if (e.button !== 1) return;
-    e.preventDefault(); e.stopPropagation();
-    stage.setPointerCapture(e.pointerId);
-    pan = { id: e.pointerId, x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
-  }, true);
-  stage.addEventListener("pointermove", e => {
-    if (!pan || e.pointerId !== pan.id) return;
-    stage.scrollLeft = pan.left - (e.clientX - pan.x);
-    stage.scrollTop = pan.top - (e.clientY - pan.y);
-  });
-  const endPan = e => { if (pan && e.pointerId === pan.id) pan = null; };
-  stage.addEventListener("pointerup", endPan);
-  stage.addEventListener("pointercancel", endPan);
-  stage.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll cursor
-
-  // Wheel (James, 2026-12-02): over an image it zooms about the cursor; anywhere else on the stage it scrolls the
-  // page, never the stage itself (pan the stage by its scrollbars or touch).
-  stage.addEventListener("wheel", e => {
-    e.preventDefault();
-    // in the workspace layout the page does not scroll, so the wheel zooms anywhere on the stage
-    if (e.target.tagName !== "IMG" && !document.body.classList.contains("workspace")) { window.scrollBy(0, e.deltaY); return; }
-    const r = stage.getBoundingClientRect();
-    const fx = (stage.scrollLeft + e.clientX - r.left) / z + x0, fy = (stage.scrollTop + e.clientY - r.top) / z + y0;
-    z *= Math.exp(-e.deltaY / 400);
-    layout();
-    stage.scrollLeft = (fx - x0) * z - (e.clientX - r.left);
-    stage.scrollTop = (fy - y0) * z - (e.clientY - r.top);
-  }, { passive: false });
-
-
   // Drag: a press picks the piece with the nearest tile centre (nearestPiece); if it is selected, the selection moves,
   // otherwise that piece is selected and moves. A press nearest a fixed piece's tile pans instead.
-  let drag = null;
+  let dragFrom = null;  // the dragged pieces' positions at the press
   function worldPoint(e) {
     const r = world.getBoundingClientRect();
     return [(e.clientY - r.top) / z + y0, (e.clientX - r.left) / z + x0];
@@ -245,50 +185,39 @@ export async function view(q, ctx) {
     return best;
   }
   for (const pc of pieces) {
-    pc.el.addEventListener("pointerdown", e => {
-      if (e.button !== 0) return;
-      const hit = nearestPiece(worldPoint(e));
-      if (!hit) return;
-      if (e.ctrlKey || e.metaKey || e.shiftKey || multiMode) {
-        // Fixed pieces can be added too, to lock a group onto the fixed body.
-        e.preventDefault(); toggleSel(hit.label);
-        return;
-      }
-      let set = selSet();
-      if (!set.has(hit.label)) {
-        if (hit.fixed) return;  // nearest tile is the fixed body's: let the stage pan
-        select(hit.label);
-        set = selSet();
-      }
-      if (locked(set)) return;  // grouped onto a fixed piece: it stays put
-      e.preventDefault();
-      pc.el.setPointerCapture(e.pointerId);
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: new Map([...set].map(l => [l, pos.get(l).slice()])), pushed: false };
-    });
-    pc.el.addEventListener("pointermove", e => {
-      if (!drag || e.pointerId !== drag.id) return;
-      const dy = (e.clientY - drag.y) / z, dx = (e.clientX - drag.x) / z;
-      if (!drag.pushed) { undo.push(); drag.pushed = true; }  // one undo step per drag
-      drag.at.forEach((o, l) => pos.set(l, [o[0] + dy, o[1] + dx]));
-      layout();
-    });
-    const end = e => { if (drag && e.pointerId === drag.id) drag = null; };
-    pc.el.addEventListener("pointerup", end);
-    pc.el.addEventListener("pointercancel", end);
+    dragMove(pc.el, {
+      begin: e => {
+        if (e.button !== 0) return false;
+        const hit = nearestPiece(worldPoint(e));
+        if (!hit) return false;
+        if (e.ctrlKey || e.metaKey || e.shiftKey || multiMode) {
+          // Fixed pieces can be added too, to lock a group onto the fixed body.
+          e.preventDefault(); toggleSel(hit.label);
+          return false;
+        }
+        let set = selSet();
+        if (!set.has(hit.label)) {
+          if (hit.fixed) return false;  // nearest tile is the fixed body's: let the stage pan
+          select(hit.label);
+          set = selSet();
+        }
+        if (locked(set)) return false;  // grouped onto a fixed piece: it stays put
+        dragFrom = new Map([...set].map(l => [l, pos.get(l).slice()]));
+        return true;
+      },
+      move: (dy, dx) => { dragFrom.forEach((o, l) => pos.set(l, [o[0] + dy / z, o[1] + dx / z])); layout(); },
+    }, undo, zs.signal);
   }
   function nudge(dy, dx) {
     const set = selSet();
     if (!set.size || locked(set)) return;
-    const step = Math.max(1, Math.round(2 / z));
+    const step = nudgeStep(z);
     undo.push();
     set.forEach(l => { const o = pos.get(l); pos.set(l, [o[0] + dy * step, o[1] + dx * step]); });
     layout();
   }
   stage.tabIndex = 0;
-  stage.addEventListener("keydown", e => {
-    const k = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
-    if (k) { e.preventDefault(); nudge(k[0] * (e.shiftKey ? 10 : 1), k[1] * (e.shiftKey ? 10 : 1)); }
-  });
+  arrowKeys(stage, nudge, zs.signal);
 
   const pieceButtons = pieces.map(pc => el("button", {
     type: "button", "data-piece": pc.label,
@@ -320,15 +249,9 @@ export async function view(q, ctx) {
       sel.forEach(l => (keep ? removed.delete(l) : removed.add(l)));
       layout();
     } });
-  const hide = el("button", { type: "button", text: "Hold: hide selected", title: "Hides the selected piece only while held, to see what is under it; it removes nothing" });
-  const show = vis => selSet().forEach(l => { byLabel.get(l).el.style.visibility = vis ? "visible" : "hidden"; });
-  hide.addEventListener("pointerdown", () => show(false));
-  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => hide.addEventListener(ev, () => show(true)));
-  const nudgePad = el("div", { class: "nudge" },
-    el("span"), el("button", { type: "button", text: "↑", onclick: () => nudge(-1, 0) }), el("span"),
-    el("button", { type: "button", text: "←", onclick: () => nudge(0, -1) }), el("span"),
-    el("button", { type: "button", text: "→", onclick: () => nudge(0, 1) }),
-    el("span"), el("button", { type: "button", text: "↓", onclick: () => nudge(1, 0) }), el("span"));
+  const hide = holdButton(el, { text: "Hold: hide selected", title: "Hides the selected piece only while held, to see what is under it; it removes nothing" },
+    vis => selSet().forEach(l => { byLabel.get(l).el.style.visibility = vis ? "visible" : "hidden"; }));
+  const nudgePad = makeNudgePad(el, nudge);
   const startFrom = versions.length ? el("select", {}, el("option", { value: "", text: "Start from: question start" }),
     versions.map(v => el("option", { value: v.label, text: `Start from: ${v.label}` }))) : null;
   if (startFrom) {
@@ -343,9 +266,7 @@ export async function view(q, ctx) {
     el("div", { class: "bar" }, readout), lookBar(el, () => [world]),
     el("div", { class: "bar pieces" }, el("span", { class: "muted", text: "Piece:" }), pieceButtons),
     el("div", { class: "bar" }, colourBtn, multiBtn, groupBtn, hide, removeBtn,
-      el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
-      el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
-      el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn, startFrom, resetBtn, ...undo.buttons(el), nudgePad),
+      ...zs.zoomButtons(el), fullBtn, startFrom, resetBtn, ...undo.buttons(el), nudgePad),
     el("div", { class: "bar answers" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save layout",
         onclick: () => {
@@ -362,7 +283,6 @@ export async function view(q, ctx) {
   // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
   fullscreenToggle(box, fullBtn, fit, ctx.footer);
   paint();
-  stage.refit = fit;  // the page calls it after moving the stage into the workspace layout
   requestAnimationFrame(fit);
   out.append(box);
   return out;
