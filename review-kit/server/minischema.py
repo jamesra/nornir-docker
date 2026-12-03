@@ -56,7 +56,8 @@ def validate(value: Any, schema: dict, root: dict | None = None, path: str = "$"
         raise SchemaError(f"{path}: out of range")
     if isinstance(value, list):
         if len(value) < schema.get("minItems", 0) or len(value) > schema.get("maxItems", 10**9):
-            raise SchemaError(f"{path}: wrong number of items")
+            lo, hi = schema.get("minItems", 0), schema.get("maxItems")
+            raise SchemaError(f"{path}: {len(value)} items; allowed {lo}" + (f" to {hi}" if hi is not None else " or more"))
         if "items" in schema:
             for i, item in enumerate(value):
                 validate(item, schema["items"], root, f"{path}[{i}]")

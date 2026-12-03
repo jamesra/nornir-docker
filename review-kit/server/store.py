@@ -465,6 +465,8 @@ class Store:
                     self._db.execute("INSERT INTO question_blobs VALUES (?,?)", (n, b))
                 covered, overlaps = self._covered(q, first)
                 old = sorted({qid_int(x) for x in superseded_ids(q)} | set(covered))
+                # a question this one supersedes is not an overlap to resolve (RC2 515: q000577 over q000575)
+                overlaps = {k: v for k, v in overlaps.items() if qid_int(k) not in old}
                 for o in old:
                     self._db.execute("UPDATE questions SET status='superseded', changed=? WHERE id=? AND status='open'",
                                      (now, o))

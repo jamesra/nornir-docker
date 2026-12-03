@@ -197,6 +197,9 @@ def test_newer_question_covering_the_same_tiles_supersedes_older(store):
     report = {}
     [late] = store.submit([tiles(929, 931)], report)
     assert status(region) == "open" and report["overlaps"] == {late: {region: ["tile 929"]}}
+    report = {}
+    [explicit] = store.submit([tiles(929, 932, supersedes=[late])], report)  # superseded, so no overlap warning
+    assert status(late) == "superseded" and late not in report.get("overlaps", {}).get(explicit, {})
 
 
 def test_auto_supersede_stays_within_owner_type_and_earlier_submits(store):
