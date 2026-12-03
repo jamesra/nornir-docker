@@ -8,7 +8,9 @@ description: Rescue the mosaic (translate/grid) of a damaged section on srv — 
 The method lives in Nornir's repo skill, **`rescue-damaged-section`**. Read **all** of it first and
 follow it. This file adds what differs on srv and lists the steps that must not be skipped. Don't copy
 the method here, so the two don't drift. Where a line below is an srv rule rather than the skill's, it
-says so.
+says so. Since 2026-12-03 the repo skill covers `.mosaic` repair only: section-pair (`.stos`) repair, with
+`rebrute_pairs.py`, `score_stos.py`, `pose_check.py` and `similarity.py`, is `repair-section-registration`, and
+asking James on the review service is `review-service-questions` (both deployed beside it in `~/.claude/skills/`).
 
 ## 1. Read the source; refresh policy
 

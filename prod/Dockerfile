@@ -146,6 +146,8 @@ COPY nornir-docker/agent/skills /opt/nornir/agent/skills
 COPY .cursor/skills/notify-dont-poll /opt/nornir/agent/skills/notify-dont-poll
 COPY .cursor/skills/nornir-host-benchmark /opt/nornir/agent/skills/nornir-host-benchmark
 COPY .cursor/skills/rescue-damaged-section /opt/nornir/agent/skills/rescue-damaged-section
+COPY .cursor/skills/repair-section-registration /opt/nornir/agent/skills/repair-section-registration
+COPY .cursor/skills/review-service-questions /opt/nornir/agent/skills/review-service-questions
 COPY nornir-docker/agent/rules /opt/nornir/agent/rules
 COPY nornir-docker/agent/container-scripts /opt/nornir/agent/container-scripts
 RUN find /opt/nornir/agent -type f \( -name '*.sh' -o -name '*.py' \) -exec sed -i 's/\r$//' {} + \
