@@ -1,4 +1,5 @@
 import { lookBar } from "../look.js";
+import { undoStack } from "../undo.js";
 // image_overlap: drag image B (orange) onto image A (blue); rotation too when payload.allow has "rotate".
 // Versions (other placements to judge) show as flicker or one view per version, with "<label> is right" buttons.
 // Transform convention (schema/types/image_overlap.json): B's image in A's image frame, full-res px [dy, dx];
@@ -116,6 +117,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
     if (!marking || e.button !== 0) return;
     e.preventDefault(); e.stopPropagation();
     const wr = world.getBoundingClientRect();
+    undo.push();
     marks.push([Math.round((e.clientY - wr.top) / z + y0), Math.round((e.clientX - wr.left) / z + x0)]);
     drawMarks();
   }, true);
@@ -123,7 +125,12 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   const markBtn = el("button", { type: "button", text: "Mark bad seams: tap them",
     title: "While on, taps put a red ring on a bad seam instead of moving B; the marks go with whatever you answer",
     onclick: () => { marking = !marking; markBtn.classList.toggle("toggled", marking); stage.classList.toggle("marking", marking); } });
-  const clearMarksBtn = el("button", { type: "button", text: "Clear marks", onclick: () => { marks.length = 0; drawMarks(); } });
+  const clearMarksBtn = el("button", { type: "button", text: "Clear marks", onclick: () => { if (marks.length) undo.push(); marks.length = 0; drawMarks(); } });
+  // Ctrl+Z / Ctrl+Y over B's moves and turns and the seam marks (box: the placement box, made below).
+  let box = null;
+  const undo = undoStack(() => ({ off: off.slice(), rot, marks: marks.map(m => m.slice()) }),
+    st => { off = st.off.slice(); rot = st.rot; marks.length = 0; st.marks.forEach(m => marks.push(m.slice())); layout(); },
+    () => !!box && box.isConnected);
   const withMarks = data => (marks.length ? { ...(data || {}), marks: marks.map(m => m.slice()) } : data);
 
   function layout() {
@@ -205,16 +212,17 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   stage.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll cursor
 
   let drag = null;
-  imB.addEventListener("pointerdown", e => { if (e.button !== 0) return; e.preventDefault(); imB.setPointerCapture(e.pointerId); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, off: off.slice() }; });
+  imB.addEventListener("pointerdown", e => { if (e.button !== 0) return; e.preventDefault(); imB.setPointerCapture(e.pointerId); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, off: off.slice(), pushed: false }; });
   imB.addEventListener("pointermove", e => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.pushed) { undo.push(); drag.pushed = true; }  // one undo step per drag
     off = [drag.off[0] + (e.clientY - drag.y) / z, drag.off[1] + (e.clientX - drag.x) / z];
     layout();
   });
   const endDrag = e => { if (drag && e.pointerId === drag.id) drag = null; };
   imB.addEventListener("pointerup", endDrag);
   imB.addEventListener("pointercancel", endDrag);
-  function nudge(dy, dx) { const step = Math.max(1, Math.round(2 / z)); off = [off[0] + dy * step, off[1] + dx * step]; layout(); }
+  function nudge(dy, dx) { const step = Math.max(1, Math.round(2 / z)); undo.push(); off = [off[0] + dy * step, off[1] + dx * step]; layout(); }
   imB.addEventListener("keydown", e => {
     const k = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     if (k) { e.preventDefault(); nudge(k[0] * (e.shiftKey ? 10 : 1), k[1] * (e.shiftKey ? 10 : 1)); }
@@ -244,8 +252,9 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   let rotSlider = null, rotBar = null;
   if (rotatable) {
     rotSlider = el("input", { type: "range", min: "-180", max: "180", step: "0.1", value: String(rot) });
+    rotSlider.addEventListener("pointerdown", () => undo.push());
     rotSlider.addEventListener("input", () => { rot = +rotSlider.value; layout(); });
-    const turn = d => { rot = Math.max(-180, Math.min(180, +(rot + d).toFixed(2))); layout(); };
+    const turn = d => { undo.push(); rot = Math.max(-180, Math.min(180, +(rot + d).toFixed(2))); layout(); };
     rotBar = el("div", { class: "bar" }, el("label", {}, "Rotate B", rotSlider),
       el("button", { type: "button", text: "⟲ 1°", onclick: () => turn(1) }), el("button", { type: "button", text: "⟲ 0.1°", onclick: () => turn(0.1) }),
       el("button", { type: "button", text: "⟳ 0.1°", onclick: () => turn(-0.1) }), el("button", { type: "button", text: "⟳ 1°", onclick: () => turn(-1) }));
@@ -256,7 +265,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
   // precision = full-res px per screen px when he saved, so "a few pixels" can be measured in his view.
   const precision = () => +(1 / z).toFixed(2);
   const fullBtn = el("button", { type: "button", text: "Full screen" });
-  const box = el("div", { class: "placement" },
+  box = el("div", { class: "placement" },
     el("h3", { text: "Place B (orange frame, green) on A (blue frame, magenta)" }), stage,
     el("div", { class: "bar" }, readout), rotBar, lookBar(el, () => [world]),
     el("div", { class: "bar" },
@@ -264,8 +273,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires) {
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
       el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn,
-      el("button", { type: "button", text: "Reset", onclick: () => { const t = initial(); off = t.translate.slice(); rot = +(t.rotate || 0); layout(); } }),
-      nudgePad),
+      el("button", { type: "button", text: "Reset", onclick: () => { undo.push(); const t = initial(); off = t.translate.slice(); rot = +(t.rotate || 0); layout(); } }),
+      ...undo.buttons(el), nudgePad),
     el("div", { class: "bar" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save placement",
         onclick: () => ctx.answer("placed", withMarks({ transform: transform(), precision: precision() })) }),

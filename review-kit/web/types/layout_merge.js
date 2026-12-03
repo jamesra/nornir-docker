@@ -1,4 +1,5 @@
 import { lookBar } from "../look.js";
+import { undoStack } from "../undo.js";
 // layout_merge: move the layout's rigid fragments (pieces) relative to each other (James, 2026-12-02: when a tile fits
 // partly in each candidate place, the merge of the tiles underneath is wrong; fix that instead of choosing a place).
 // All pieces share one frame (schema/types/layout_merge.json): full-res px [y, x]; a piece's image origin sits at its
@@ -73,6 +74,16 @@ export async function view(q, ctx) {
   const members = label => groupOf.get(label) || [label];
   const selSet = () => new Set([selected, ...multi].filter(Boolean).flatMap(members));
   const locked = set => [...set].some(l => byLabel.get(l).fixed);
+  // Ctrl+Z / Ctrl+Y over moves, groups and removals (not selection).
+  const undo = undoStack(
+    () => ({ pos: [...pos].map(([k, o]) => [k, o.slice()]), removed: [...removed], groups: [...new Set(groupOf.values())].map(g => g.slice()) }),
+    st => {
+      st.pos.forEach(([k, o]) => pos.set(k, o.slice()));
+      removed.clear(); st.removed.forEach(l => removed.add(l));
+      groupOf.clear(); st.groups.forEach(g => g.forEach(l => groupOf.set(l, g)));
+      paint(); layout();
+    },
+    () => box.isConnected);
   const SVG = "http://www.w3.org/2000/svg";
   for (const pc of pieces) {
     pc.el = el("img", { class: pc.fixed ? "fixed" : "piece", src: pc.img.src, alt: pc.label, draggable: "false", "data-piece": pc.label });
@@ -247,11 +258,12 @@ export async function view(q, ctx) {
       if (locked(set)) return;  // grouped onto a fixed piece: it stays put
       e.preventDefault();
       pc.el.setPointerCapture(e.pointerId);
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: new Map([...set].map(l => [l, pos.get(l).slice()])) };
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: new Map([...set].map(l => [l, pos.get(l).slice()])), pushed: false };
     });
     pc.el.addEventListener("pointermove", e => {
       if (!drag || e.pointerId !== drag.id) return;
       const dy = (e.clientY - drag.y) / z, dx = (e.clientX - drag.x) / z;
+      if (!drag.pushed) { undo.push(); drag.pushed = true; }  // one undo step per drag
       drag.at.forEach((o, l) => pos.set(l, [o[0] + dy, o[1] + dx]));
       layout();
     });
@@ -263,6 +275,7 @@ export async function view(q, ctx) {
     const set = selSet();
     if (!set.size || locked(set)) return;
     const step = Math.max(1, Math.round(2 / z));
+    undo.push();
     set.forEach(l => { const o = pos.get(l); pos.set(l, [o[0] + dy * step, o[1] + dx * step]); });
     layout();
   }
@@ -284,6 +297,7 @@ export async function view(q, ctx) {
     title: "Selected pieces move as one from now on; a group with a fixed piece is locked in place",
     onclick: () => {
       const sel = [...selSet()];
+      undo.push();
       if (groupOf.has(selected) && sel.every(l => groupOf.get(l) === groupOf.get(selected))) sel.forEach(l => groupOf.delete(l));
       else if (sel.length > 1) sel.forEach(l => groupOf.set(l, sel));
       paint(); layout();
@@ -297,6 +311,7 @@ export async function view(q, ctx) {
       const sel = [...selSet()];
       if (!sel.length) return;
       const keep = sel.every(l => removed.has(l));
+      undo.push();
       sel.forEach(l => (keep ? removed.delete(l) : removed.add(l)));
       layout();
     } });
@@ -313,9 +328,9 @@ export async function view(q, ctx) {
     versions.map(v => el("option", { value: v.label, text: `Start from: ${v.label}` }))) : null;
   if (startFrom) {
     startFrom.value = from || "";
-    startFrom.addEventListener("change", () => { from = startFrom.value || null; base().forEach((o, k) => pos.set(k, o)); layout(); });
+    startFrom.addEventListener("change", () => { undo.push(); from = startFrom.value || null; base().forEach((o, k) => pos.set(k, o)); layout(); });
   }
-  const resetBtn = el("button", { type: "button", text: "Reset", onclick: () => { base().forEach((o, k) => pos.set(k, o)); layout(); } });
+  const resetBtn = el("button", { type: "button", text: "Reset", onclick: () => { undo.push(); base().forEach((o, k) => pos.set(k, o)); layout(); } });
   const chosen = ctx.latest && ctx.latest.answer;
   const fullBtn = el("button", { type: "button", text: "Full screen" });
   const box = el("div", { class: "placement" },
@@ -325,7 +340,7 @@ export async function view(q, ctx) {
     el("div", { class: "bar" }, colourBtn, multiBtn, groupBtn, hide, removeBtn,
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
-      el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn, startFrom, resetBtn, nudgePad),
+      el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn, startFrom, resetBtn, ...undo.buttons(el), nudgePad),
     el("div", { class: "bar" },
       el("button", { type: "button", class: "primary" + (chosen === "placed" ? " chosen" : ""), "data-choice": "placed", text: "Save layout",
         onclick: () => {
