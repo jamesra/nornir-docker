@@ -25,7 +25,7 @@ export async function view(q, ctx) {
     img: await ctx.loadImage(ctx.imageUrl(f.image)) })));
   const W0 = Math.max(...frames.map(f => f.img.naturalWidth * f.ds)), H0 = Math.max(...frames.map(f => f.img.naturalHeight * f.ds));
   const v = { cx: W0 / 2, cy: H0 / 2, s: 0 };   // full-res centre and screen px per full-res px (0: fit on first draw)
-  let mode = frames.length > 1 ? "flicker" : "single", cur = 0, timer = null, period = 700, closeup = false, mark = null, marking = false, lining = false;
+  let mode = frames.length > 1 ? "flicker" : "single", cur = 0, timer = null, period = 1500, closeup = false, mark = null, marking = false, lining = false;
   const marks = [], lines = [];
   let drawing = null;     // the cut line being drawn: {points, frame}; flicker holds still meanwhile
   const added = [];       // marks and lines in the order made, for Undo

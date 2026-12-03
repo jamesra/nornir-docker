@@ -359,7 +359,7 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
   const { el } = ctx;
   const versions = q.payload.versions;
   const reg = region(versions, sizes);
-  let mode = "colour", show = "flicker", i = 0, timer = null, period = 700;
+  let mode = "colour", show = "flicker", i = 0, timer = null, period = 1500;
   const holder = el("div");
   function build() {
     clearInterval(timer); timer = null;

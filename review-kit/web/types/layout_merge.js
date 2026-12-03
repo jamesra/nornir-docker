@@ -427,7 +427,7 @@ function canvasPx(holder, n) {
 function versionsView(q, ctx, pieces, versions, reg, withMarks) {  // withMarks: the placement view's seam marks
   const { el } = ctx;
   const focus = q.payload.focus;
-  let show = "flicker", i = 0, timer = null, period = 700;
+  let show = "flicker", i = 0, timer = null, period = 1500;
   const at = v => pc => (v.offsets[pc.label] || pc.start);
   const holder = el("div");
   function build() {
