@@ -34,7 +34,7 @@ export async function view(q, ctx) {
   y0 -= margin; x0 -= margin; y1 += margin; x1 += margin;
 
   const out = el("div");
-  if (versions.length) out.append(versionsView(q, ctx, pieces, versions, { y0, x0, y1, x1 }));
+  if (versions.length) out.append(versionsView(q, ctx, pieces, versions, { y0, x0, y1, x1 }, d => withMarks(d)));
 
   const movable = pieces.filter(pc => !pc.fixed);
   let selected = movable.length ? movable[0].label : null;
@@ -56,15 +56,28 @@ export async function view(q, ctx) {
   const members = label => groupOf.get(label) || [label];
   const selSet = () => new Set([selected, ...multi].filter(Boolean).flatMap(members));
   const locked = set => [...set].some(l => byLabel.get(l).fixed);
+  // Bad seams (James, 2026-12-03, q000595: "I can't mark seam problems" here, as he can on image_overlap): in mark
+  // mode (button or M) a tap puts a red ring on the piece under it; the ring moves with that piece. Answers carry
+  // data.marks [{piece, point [y, x] in the question's start frame (the piece's tiles as given), at [y, x] where it
+  // is in the saved layout, tiles: the piece's two tiles nearest the point}].
+  const marks = [];  // {piece, local [y, x] from the piece's origin}
+  for (const m of (ctx.latest && ctx.latest.data && ctx.latest.data.marks) || []) {
+    const pc = m && byLabel.get(m.piece);
+    if (pc && Array.isArray(m.point)) marks.push({ piece: m.piece, local: [m.point[0] - pc.start[0], m.point[1] - pc.start[1]] });
+  }
+  let marking = false;
+  const markCount = el("span", { class: "muted" });
   // Ctrl+Z / Ctrl+Y over moves, groups and removals (not selection).
   const undo = undoStack(
-    () => ({ pos: [...pos].map(([k, o]) => [k, o.slice()]), removed: [...removed], groups: [...new Set(groupOf.values())].map(g => g.slice()), from }),
+    () => ({ pos: [...pos].map(([k, o]) => [k, o.slice()]), removed: [...removed], groups: [...new Set(groupOf.values())].map(g => g.slice()), from,
+             marks: marks.map(m => ({ piece: m.piece, local: m.local.slice() })) }),
     st => {
       from = st.from;
       if (startFrom) startFrom.value = from || "";
       st.pos.forEach(([k, o]) => pos.set(k, o.slice()));
       removed.clear(); st.removed.forEach(l => removed.add(l));
       groupOf.clear(); st.groups.forEach(g => g.forEach(l => groupOf.set(l, g)));
+      marks.length = 0; st.marks.forEach(m => marks.push({ piece: m.piece, local: m.local.slice() }));
       paint(); layout();
     },
     () => box.isConnected);
@@ -105,6 +118,31 @@ export async function view(q, ctx) {
     pieceButtons.forEach(b => b.classList.toggle("toggled", sel.has(b.dataset.piece)));
   }
   const dpr = () => window.devicePixelRatio || 1;
+  const markEls = [];
+  function drawMarks() {
+    while (markEls.length > marks.length) markEls.pop().remove();
+    while (markEls.length < marks.length) { const m = el("div", { class: "seam-mark" }); world.append(m); markEls.push(m); }
+    const rr = 12;  // screen px
+    marks.forEach((m, i) => {
+      const [py, px] = pos.get(m.piece);
+      Object.assign(markEls[i].style, { left: (px + m.local[1] - x0) * z - rr + "px", top: (py + m.local[0] - y0) * z - rr + "px",
+        width: 2 * rr + "px", height: 2 * rr + "px" });
+    });
+    markCount.textContent = marks.length ? `${marks.length} bad seam${marks.length === 1 ? "" : "s"} marked` : "";
+  }
+  function savedMarks() {
+    return marks.map(m => {
+      const pc = byLabel.get(m.piece), [py, px] = pos.get(m.piece);
+      const out = { piece: m.piece, point: [Math.round(pc.start[0] + m.local[0]), Math.round(pc.start[1] + m.local[1])],
+        at: [Math.round(py + m.local[0]), Math.round(px + m.local[1])] };
+      if (pc.tiles && pc.tile_centres && pc.tiles.length === pc.tile_centres.length) {
+        out.tiles = pc.tile_centres.map((c, i) => [Math.hypot(c[0] - m.local[0], c[1] - m.local[1]), pc.tiles[i]])
+          .sort((a, b) => a[0] - b[0]).slice(0, 2).map(([, t]) => t);
+      }
+      return out;
+    });
+  }
+  const withMarks = data => (marks.length ? { ...data, marks: savedMarks() } : data);
   function layout() {
     world.style.width = (x1 - x0) * z + "px";
     world.style.height = (y1 - y0) * z + "px";
@@ -119,6 +157,7 @@ export async function view(q, ctx) {
         ctx.loadImage(ctx.imageUrl(pc.hires.image)).then(h => { pc.cur = h; pc.hiresState = "yes"; paint(); }).catch(() => { pc.hiresState = "none"; });
       }
     }
+    drawMarks();
     if (focusBox) {
       const r = 300;  // a ring of ~half a ds16 tile around the point, in full-res px
       Object.assign(focusBox.style, { left: (p.focus.point[1] - r - x0) * z + "px", top: (p.focus.point[0] - r - y0) * z + "px",
@@ -267,6 +306,31 @@ export async function view(q, ctx) {
     text: pc.label + (pc.tiles ? ` (${pc.tiles.length} tile${pc.tiles.length === 1 ? "" : "s"})` : "") + (pc.fixed ? ", fixed" : ""),
     onclick: e => (e.ctrlKey || e.metaKey || e.shiftKey || multiMode || pc.fixed ? toggleSel(pc.label) : select(pc.label)),
   }));
+  // A tap marks; a press that moves (panning) does not. Capture phase: in mark mode pieces neither select nor move.
+  let tap = null;
+  stage.addEventListener("pointerdown", e => {
+    if (!marking || e.button !== 0) return;
+    e.stopPropagation();
+    tap = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }, { capture: true, signal: zs.signal });
+  stage.addEventListener("pointerup", e => {
+    if (!tap || e.pointerId !== tap.id) return;
+    const moved = Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8;
+    tap = null;
+    if (!marking || moved) return;
+    const w = worldPoint(e), pc = nearestPiece(w);
+    if (!pc) return;
+    const [py, px] = pos.get(pc.label);
+    undo.push();
+    marks.push({ piece: pc.label, local: [w[0] - py, w[1] - px] });
+    drawMarks();
+  }, { capture: true, signal: zs.signal });
+  stage.addEventListener("pointercancel", () => { tap = null; }, { capture: true, signal: zs.signal });
+  const markBtn = el("button", { type: "button", text: "Mark bad seams (M)",
+    title: "While on, taps put a red ring on a bad seam instead of selecting or moving; the marks go with whatever you answer. Shortcut: M",
+    onclick: () => { marking = !marking; markBtn.classList.toggle("toggled", marking); stage.classList.toggle("marking", marking); } });
+  keyButton("m", markBtn, zs.signal);
+  const clearMarksBtn = el("button", { type: "button", text: "Clear marks", onclick: () => { if (marks.length) undo.push(); marks.length = 0; drawMarks(); } });
   const multiBtn = el("button", { type: "button", text: "Multi-select",
     title: "Taps add or remove pieces from the selection (same as Ctrl- or Shift-click)",
     onclick: () => { multiMode = !multiMode; layout(); } });
@@ -309,6 +373,7 @@ export async function view(q, ctx) {
     el("h3", { text: "Move the fragments until the tissue lines up (selected green, others magenta)" }), stage,
     el("div", { class: "bar" }, readout), lookBar(el, () => [world]),
     el("div", { class: "bar pieces" }, el("span", { class: "muted", text: "Piece:" }), pieceButtons),
+    el("div", { class: "bar" }, markBtn, clearMarksBtn, markCount),
     el("div", { class: "bar" }, colourBtn, multiBtn, groupBtn, hide, removeBtn,
       ...zs.zoomButtons(el), fullBtn, startFrom, resetBtn, ...undo.buttons(el), nudgePad),
     el("div", { class: "bar answers" },
@@ -316,13 +381,13 @@ export async function view(q, ctx) {
         onclick: () => {
           const all = {};
           pos.forEach((o, k) => { all[k] = round(o); });
-          return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: savedGroups(), grouped: [...new Set(groupOf.values())] });
+          return ctx.answer("placed", withMarks({ pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: savedGroups(), grouped: [...new Set(groupOf.values())] }));
         } }),
       el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure…", title: "Saves where the pieces are now too, so the agent (or your note) can refer to it",
         onclick: () => {
           const all = {};
           pos.forEach((o, k) => { all[k] = round(o); });
-          return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: savedGroups(), grouped: [...new Set(groupOf.values())] });
+          return ctx.answer("unsure", withMarks({ pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: savedGroups(), grouped: [...new Set(groupOf.values())] }));
         } })));
   // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
   fullscreenToggle(box, fullBtn, fit, ctx.footer);
@@ -359,7 +424,7 @@ function canvasPx(holder, n) {
   return Math.max(1000, Math.min(2400, Math.round(w)));
 }
 
-function versionsView(q, ctx, pieces, versions, reg) {
+function versionsView(q, ctx, pieces, versions, reg, withMarks) {  // withMarks: the placement view's seam marks
   const { el } = ctx;
   const focus = q.payload.focus;
   let show = "flicker", i = 0, timer = null, period = 700;
@@ -390,7 +455,7 @@ function versionsView(q, ctx, pieces, versions, reg) {
   const pick = versions.map(v => el("button", {
     type: "button", "data-choice": "version", "data-label": v.label,
     class: latest && latest.answer === "version" && latest.data.label === v.label ? "chosen" : null,
-    text: `${v.label} is right`, onclick: () => ctx.answer("version", { label: v.label }),
+    text: `${v.label} is right`, onclick: () => ctx.answer("version", withMarks({ label: v.label })),
   }));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
     el("div", { class: "bar" }, showButtons, el("label", {}, "Frame time", speed)), lookBar(el, () => [holder]), holder, el("div", { class: "bar" }, pick));
