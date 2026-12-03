@@ -63,6 +63,9 @@ td, th { border-bottom: 1px solid var(--line); padding: 4px 10px 4px 0; text-ali
 .world img.a { outline: 2px solid #4aa3ff; }
 .world img.piece { cursor: grab; touch-action: none; }
 .world img.sel { outline: 2px solid #00c853; }
+.world img.grouped { outline: 2px dashed #40c4ff; }
+.world img.locked { outline: 2px dashed #4aa3ff; }
+.world img.sel { outline-style: solid; }
 .world svg.removed-x { position: absolute; pointer-events: none; z-index: 4; overflow: visible; }
 .world svg.removed-x line { stroke: #ff1744; stroke-width: 6; vector-effect: non-scaling-stroke; }
 button.danger.toggled { background: #b71c1c; color: #fff; }

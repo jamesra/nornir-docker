@@ -62,6 +62,17 @@ export async function view(q, ctx) {
   // Removed pieces (James, 2026-12-02, q000552: "a way to remove unplaceable/damaged tiles entirely ... a red x
   // over the tile"): toggled per piece, drawn with a red X, saved in the answer's `removed`.
   const removed = new Set(prev && prev.removed ? prev.removed : []);
+  // Multi-select and groups (James, 2026-12-02: "multi-select images ... and group them so they move as one (or lock
+  // in place if I merge to the largest mosaic that is fixed in space)"). Ctrl/Shift-click (or Multi-select on a
+  // phone) adds a piece to the selection; everything selected moves together. Group selected keeps them together; a
+  // group holding a fixed piece is locked in place. Groups are saved in the answer's `groups`.
+  const multi = new Set();
+  let multiMode = false;
+  const groupOf = new Map();
+  for (const g of (prev && prev.groups) || []) { const members = g.filter(l => byLabel.has(l)); members.forEach(l => groupOf.set(l, members)); }
+  const members = label => groupOf.get(label) || [label];
+  const selSet = () => new Set([selected, ...multi].filter(Boolean).flatMap(members));
+  const locked = set => [...set].some(l => byLabel.get(l).fixed);
   const SVG = "http://www.w3.org/2000/svg";
   for (const pc of pieces) {
     pc.el = el("img", { class: pc.fixed ? "fixed" : "piece", src: pc.img.src, alt: pc.label, draggable: "false", "data-piece": pc.label });
@@ -83,16 +94,20 @@ export async function view(q, ctx) {
 
   async function paint() {
     const want = colour;
-    const srcs = await Promise.all(pieces.map(pc => (colour ? tintUrl(pc.cur, pc.label === selected ? GREEN : MAGENTA) : Promise.resolve(pc.cur.src))));
+    const sel = selSet();
+    const srcs = await Promise.all(pieces.map(pc => (colour ? tintUrl(pc.cur, sel.has(pc.label) ? GREEN : MAGENTA) : Promise.resolve(pc.cur.src))));
     if (want !== colour) return;
     pieces.forEach((pc, i) => {
       pc.el.src = srcs[i];
       pc.el.style.mixBlendMode = colour ? "screen" : "";
-      pc.el.classList.toggle("sel", pc.label === selected);
-      // The selected piece on top so it can always be grabbed.
-      pc.el.style.zIndex = pc.label === selected ? "2" : "1";
+      pc.el.classList.toggle("sel", sel.has(pc.label));
+      const g = groupOf.get(pc.label);
+      pc.el.classList.toggle("grouped", !!g && !locked(g));
+      pc.el.classList.toggle("locked", !!g && locked(g));
+      // The selected pieces on top so they can always be grabbed (a fixed body stays underneath).
+      pc.el.style.zIndex = sel.has(pc.label) && !pc.fixed ? "2" : "1";
     });
-    pieceButtons.forEach(b => b.classList.toggle("toggled", b.dataset.piece === selected));
+    pieceButtons.forEach(b => b.classList.toggle("toggled", sel.has(b.dataset.piece)));
   }
   const dpr = () => window.devicePixelRatio || 1;
   function layout() {
@@ -115,12 +130,20 @@ export async function view(q, ctx) {
         width: 2 * r * z + "px", height: 2 * r * z + "px" });
     }
     const moved = movedLabels();
+    const sel = [...selSet()];
+    const groups = [...new Set(groupOf.values())];
     readout.textContent = (selected
-      ? `${selected} at y ${Math.round(pos.get(selected)[0])}, x ${Math.round(pos.get(selected)[1])} full-res px` +
+      ? (sel.length > 1 ? `selected ${sel.join(", ")}${locked(sel) ? " (locked: holds a fixed piece)" : ""}; ` : "") +
+        `${selected} at y ${Math.round(pos.get(selected)[0])}, x ${Math.round(pos.get(selected)[1])} full-res px` +
         (moved.length ? ` · moved: ${moved.join(", ")}` : "")
-      : "all pieces are fixed") + (removed.size ? ` · removed: ${[...removed].join(", ")}` : "");
-    removeBtn.classList.toggle("toggled", !!selected && removed.has(selected));
-    removeBtn.textContent = selected && removed.has(selected) ? "Keep selected" : "Remove selected";
+      : "all pieces are fixed") + (removed.size ? ` · removed: ${[...removed].join(", ")}` : "") +
+      (groups.length ? ` · groups: ${groups.map(g => "[" + g.join(", ") + (locked(g) ? ", locked" : "") + "]").join(" ")}` : "");
+    const allRemoved = sel.length > 0 && sel.every(l => removed.has(l));
+    removeBtn.classList.toggle("toggled", allRemoved);
+    removeBtn.textContent = allRemoved ? "Keep selected" : "Remove selected";
+    groupBtn.disabled = sel.length < 2 && !groupOf.has(selected);
+    groupBtn.textContent = groupOf.has(selected) && sel.every(l => groupOf.get(l) === groupOf.get(selected)) ? "Ungroup" : "Group selected";
+    multiBtn.classList.toggle("toggled", multiMode);
   }
   function movedLabels() {
     const b = base();
@@ -141,7 +164,16 @@ export async function view(q, ctx) {
     const cx = (stage.scrollLeft + stage.clientWidth / 2) / z + x0, cy = (stage.scrollTop + stage.clientHeight / 2) / z + y0;
     z = nz; layout(); centreOn(cy, cx);
   }
-  function select(label) { selected = label; paint(); layout(); }
+  function select(label) { selected = label; multi.clear(); paint(); layout(); }
+  // Add or take a piece out of the selection (Ctrl/Shift-click, or any tap in Multi-select mode).
+  function toggleSel(label) {
+    if (!selected) selected = label;
+    else if (label === selected || multi.has(label)) {
+      multi.delete(label);
+      if (label === selected) { const rest = [...multi]; selected = rest.length ? rest[0] : null; multi.delete(selected); }
+    } else multi.add(label);
+    paint(); layout();
+  }
 
   // Middle button (James, 2026-12-02): drag pans the whole view, the frames and everything in them together.
   let pan = null;
@@ -187,20 +219,29 @@ export async function view(q, ctx) {
     pc.el.addEventListener("pointerdown", e => {
       if (e.button !== 0) return;
       const pt = worldPoint(e);
-      let target = selected && holds(byLabel.get(selected), pt) ? selected : null;
-      if (!target) {
-        const hits = movable.filter(m => holds(m, pt)).sort((a, b) => a.w * a.h - b.w * b.h);
-        if (!hits.length) return;  // only fixed pieces here: let the stage pan
-        target = hits[0].label;
-        if (target !== selected) select(target);
+      const smallest = list => list.filter(m => holds(m, pt)).sort((a, b) => a.w * a.h - b.w * b.h)[0];
+      if (e.ctrlKey || e.metaKey || e.shiftKey || multiMode) {
+        // Fixed pieces can be added too, to lock a group onto the fixed body.
+        const hit = smallest(movable) || smallest(pieces);
+        if (hit) { e.preventDefault(); toggleSel(hit.label); }
+        return;
       }
+      let set = selSet();
+      if (![...set].some(l => holds(byLabel.get(l), pt))) {
+        const hit = smallest(movable);
+        if (!hit) return;  // only fixed pieces here: let the stage pan
+        select(hit.label);
+        set = selSet();
+      }
+      if (locked(set)) return;  // grouped onto a fixed piece: it stays put
       e.preventDefault();
       pc.el.setPointerCapture(e.pointerId);
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: pos.get(target).slice(), label: target, el: pc.el };
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: new Map([...set].map(l => [l, pos.get(l).slice()])) };
     });
     pc.el.addEventListener("pointermove", e => {
       if (!drag || e.pointerId !== drag.id) return;
-      pos.set(drag.label, [drag.at[0] + (e.clientY - drag.y) / z, drag.at[1] + (e.clientX - drag.x) / z]);
+      const dy = (e.clientY - drag.y) / z, dx = (e.clientX - drag.x) / z;
+      drag.at.forEach((o, l) => pos.set(l, [o[0] + dy, o[1] + dx]));
       layout();
     });
     const end = e => { if (drag && e.pointerId === drag.id) drag = null; };
@@ -208,9 +249,11 @@ export async function view(q, ctx) {
     pc.el.addEventListener("pointercancel", end);
   }
   function nudge(dy, dx) {
-    if (!selected) return;
-    const step = Math.max(1, Math.round(2 / z)), o = pos.get(selected);
-    pos.set(selected, [o[0] + dy * step, o[1] + dx * step]); layout();
+    const set = selSet();
+    if (!set.size || locked(set)) return;
+    const step = Math.max(1, Math.round(2 / z));
+    set.forEach(l => { const o = pos.get(l); pos.set(l, [o[0] + dy * step, o[1] + dx * step]); });
+    layout();
   }
   stage.tabIndex = 0;
   stage.addEventListener("keydown", e => {
@@ -219,18 +262,35 @@ export async function view(q, ctx) {
   });
 
   const pieceButtons = pieces.map(pc => el("button", {
-    type: "button", "data-piece": pc.label, disabled: pc.fixed ? "" : null,
+    type: "button", "data-piece": pc.label,
     text: pc.label + (pc.tiles ? ` (${pc.tiles.length} tile${pc.tiles.length === 1 ? "" : "s"})` : "") + (pc.fixed ? ", fixed" : ""),
-    onclick: () => select(pc.label),
+    onclick: e => (e.ctrlKey || e.metaKey || e.shiftKey || multiMode || pc.fixed ? toggleSel(pc.label) : select(pc.label)),
   }));
+  const multiBtn = el("button", { type: "button", text: "Multi-select",
+    title: "Taps add or remove pieces from the selection (same as Ctrl- or Shift-click)",
+    onclick: () => { multiMode = !multiMode; layout(); } });
+  const groupBtn = el("button", { type: "button", text: "Group selected",
+    title: "Selected pieces move as one from now on; a group with a fixed piece is locked in place",
+    onclick: () => {
+      const sel = [...selSet()];
+      if (groupOf.has(selected) && sel.every(l => groupOf.get(l) === groupOf.get(selected))) sel.forEach(l => groupOf.delete(l));
+      else if (sel.length > 1) sel.forEach(l => groupOf.set(l, sel));
+      paint(); layout();
+    } });
   const colourBtn = el("button", { type: "button", class: "toggled", text: "Colour overlay",
     title: "Selected piece green, the others magenta: matching detail turns grey, offsets show coloured fringes" });
   colourBtn.addEventListener("click", () => { colour = !colour; colourBtn.classList.toggle("toggled", colour); paint(); });
   const removeBtn = el("button", { type: "button", class: "danger", text: "Remove selected",
     title: "Leave the selected piece's tiles out of the mosaic (damaged or unplaceable); press again to keep it",
-    onclick: () => { if (!selected) return; removed.has(selected) ? removed.delete(selected) : removed.add(selected); layout(); } });
+    onclick: () => {
+      const sel = [...selSet()];
+      if (!sel.length) return;
+      const keep = sel.every(l => removed.has(l));
+      sel.forEach(l => (keep ? removed.delete(l) : removed.add(l)));
+      layout();
+    } });
   const hide = el("button", { type: "button", text: "Hold: hide selected", title: "Hides the selected piece only while held, to see what is under it; it removes nothing" });
-  const show = vis => { if (selected) byLabel.get(selected).el.style.visibility = vis ? "visible" : "hidden"; };
+  const show = vis => selSet().forEach(l => { byLabel.get(l).el.style.visibility = vis ? "visible" : "hidden"; });
   hide.addEventListener("pointerdown", () => show(false));
   ["pointerup", "pointerleave", "pointercancel"].forEach(ev => hide.addEventListener(ev, () => show(true)));
   const nudgePad = el("div", { class: "nudge" },
@@ -251,7 +311,7 @@ export async function view(q, ctx) {
     el("h3", { text: "Move the fragments until the tissue lines up (selected green, others magenta)" }), stage,
     el("div", { class: "bar" }, readout), lookBar(el, () => [world]),
     el("div", { class: "bar pieces" }, el("span", { class: "muted", text: "Piece:" }), pieceButtons),
-    el("div", { class: "bar" }, colourBtn, hide, removeBtn,
+    el("div", { class: "bar" }, colourBtn, multiBtn, groupBtn, hide, removeBtn,
       el("button", { type: "button", text: "Zoom +", onclick: () => setZoom(z * 1.5) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => setZoom(z / 1.5) }),
       el("button", { type: "button", text: "Fit", onclick: fit }), fullBtn, startFrom, resetBtn, nudgePad),
@@ -260,13 +320,13 @@ export async function view(q, ctx) {
         onclick: () => {
           const all = {};
           pos.forEach((o, k) => { all[k] = round(o); });
-          return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed] });
+          return ctx.answer("placed", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: [...new Set(groupOf.values())] });
         } }),
       el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure…", title: "Saves where the pieces are now too, so the agent (or your note) can refer to it",
         onclick: () => {
           const all = {};
           pos.forEach((o, k) => { all[k] = round(o); });
-          return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed] });
+          return ctx.answer("unsure", { pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: [...new Set(groupOf.values())] });
         } })));
   // Full screen as in image_overlap: the Fullscreen API, or a fixed overlay where it is missing (iPhone Safari).
   const isFull = () => document.fullscreenElement === box || box.classList.contains("overlay");

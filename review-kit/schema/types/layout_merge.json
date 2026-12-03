@@ -1,7 +1,7 @@
 {
   "type": "layout_merge",
   "title": "Fix how the layout's fragments are merged",
-  "description": "The layout is made of rigid fragments (groups of tiles that are right among themselves). Tap a fragment to select it (green; the others are magenta), drag it until the tissue lines up, and repeat for any other fragment, then Save layout. Remove selected marks a damaged or unplaceable fragment with a red X; its tiles are left out of the mosaic. If the question shows versions (e.g. installed and first repair), flicker them, start from one with 'Start from', or answer '<version> is right'.",
+  "description": "The layout is made of rigid fragments (groups of tiles that are right among themselves). Tap a fragment to select it (green; the others are magenta), drag it until the tissue lines up, and repeat for any other fragment, then Save layout. Ctrl/Shift-click (or Multi-select) selects several pieces to move together; Group selected keeps them together, and a group with a fixed piece is locked in place. Remove selected marks a damaged or unplaceable fragment with a red X; its tiles are left out of the mosaic. If the question shows versions (e.g. installed and first repair), flicker them, start from one with 'Start from', or answer '<version> is right'.",
   "james_2026_12_02": "Asked for instead of 'which place is this tile' questions: when a tile fits partly in each candidate place, the merge of the tiles underneath is wrong, and that is what he wants to fix.",
   "payload": {
     "type": "object",
@@ -40,12 +40,13 @@
                              "moved": {"type": "array", "items": {"type": "string"}},
                              "from": {"type": ["string", "null"]},
                              "precision": {"type": "number", "minimum": 0},
-                             "removed": {"type": "array", "items": {"type": "string"}}}}},
+                             "removed": {"type": "array", "items": {"type": "string"}},
+                             "groups": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}}}},
     {"value": "version", "label": "This version is right",
      "data": {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}}}},
     {"value": "unsure", "label": "Unsure", "requires_note": true,
      "data": {"type": "object", "properties": {"pieces": {"type": "object"}, "moved": {"type": "array"}, "from": {"type": ["string", "null"]},
-                                               "precision": {"type": "number", "minimum": 0}, "removed": {"type": "array", "items": {"type": "string"}}}}}
+                                               "precision": {"type": "number", "minimum": 0}, "removed": {"type": "array", "items": {"type": "string"}}, "groups": {"type": "array"}}}}
   ],
-  "answer_convention": "placed: data.pieces maps every piece label to its origin [y, x] in the shared frame; moved lists the pieces James moved; from is the version he started from (null = start). Move each piece's tiles by pieces[label] - start (or the version's offset). Placements are approximate (data.precision = full-res px per screen px), so the agent may refine each moved piece by a few pixels against its fixed neighbours and should report it. removed (James, 2026-12-02, q000552) lists pieces he marked damaged or unplaceable: leave all their tiles out of the mosaic (they are not placed, and not asked about again)."
+  "answer_convention": "placed: data.pieces maps every piece label to its origin [y, x] in the shared frame; moved lists the pieces James moved; from is the version he started from (null = start). Move each piece's tiles by pieces[label] - start (or the version's offset). Placements are approximate (data.precision = full-res px per screen px), so the agent may refine each moved piece by a few pixels against its fixed neighbours and should report it. removed (James, 2026-12-02, q000552) lists pieces he marked damaged or unplaceable: leave all their tiles out of the mosaic (they are not placed, and not asked about again). groups (James, 2026-12-02) lists pieces he joined to move as one: treat each group as one rigid fragment from now on; a group holding a fixed piece is merged into that fixed body."
 }
