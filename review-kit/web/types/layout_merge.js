@@ -207,29 +207,40 @@ export async function view(q, ctx) {
   }, { passive: false });
 
 
-  // Drag: a press on the selected piece's box drags it; a press elsewhere selects the smallest movable piece whose
-  // box holds the point (pieces overlap, so the topmost image is not always the one meant) and drags that.
+  // Drag: a press picks the piece with the nearest tile centre (nearestPiece); if it is selected, the selection moves,
+  // otherwise that piece is selected and moves. A press nearest a fixed piece's tile pans instead.
   let drag = null;
   function worldPoint(e) {
     const r = world.getBoundingClientRect();
     return [(e.clientY - r.top) / z + y0, (e.clientX - r.left) / z + x0];
   }
-  const holds = (pc, [wy, wx]) => { const [py, px] = pos.get(pc.label); return wy >= py && wy <= py + pc.h && wx >= px && wx <= px + pc.w; };
+  // The piece whose tile centre is nearest the click, whatever lies on top (James, 2026-12-02: "selection ... based
+  // on which tile the click is closest to the center of, even if it is obstructed"). Tile centres come from the
+  // payload (tile_centres, full-res offsets from the piece origin); a piece without them counts its box centre.
+  function nearestPiece([wy, wx]) {
+    let best = null, bestD = Infinity;
+    for (const pc of pieces) {
+      const [py, px] = pos.get(pc.label);
+      for (const [cy, cx] of pc.tile_centres || [[pc.h / 2, pc.w / 2]]) {
+        const d = (py + cy - wy) ** 2 + (px + cx - wx) ** 2;
+        if (d < bestD) { bestD = d; best = pc; }
+      }
+    }
+    return best;
+  }
   for (const pc of pieces) {
     pc.el.addEventListener("pointerdown", e => {
       if (e.button !== 0) return;
-      const pt = worldPoint(e);
-      const smallest = list => list.filter(m => holds(m, pt)).sort((a, b) => a.w * a.h - b.w * b.h)[0];
+      const hit = nearestPiece(worldPoint(e));
+      if (!hit) return;
       if (e.ctrlKey || e.metaKey || e.shiftKey || multiMode) {
         // Fixed pieces can be added too, to lock a group onto the fixed body.
-        const hit = smallest(movable) || smallest(pieces);
-        if (hit) { e.preventDefault(); toggleSel(hit.label); }
+        e.preventDefault(); toggleSel(hit.label);
         return;
       }
       let set = selSet();
-      if (![...set].some(l => holds(byLabel.get(l), pt))) {
-        const hit = smallest(movable);
-        if (!hit) return;  // only fixed pieces here: let the stage pan
+      if (!set.has(hit.label)) {
+        if (hit.fixed) return;  // nearest tile is the fixed body's: let the stage pan
         select(hit.label);
         set = selSet();
       }

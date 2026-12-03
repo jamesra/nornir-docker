@@ -16,6 +16,7 @@
                                  "start": {"$ref": "#/definitions/point"},
                                  "fixed": {"type": "boolean"},
                                  "tiles": {"type": "array", "items": {"type": ["string", "integer"]}},
+                                 "tile_centres": {"type": "array", "items": {"$ref": "#/definitions/point"}},
                                  "hires": {"type": "object", "required": ["image", "ds"],
                                            "properties": {"image": {"type": "string"}, "ds": {"type": "number", "minimum": 0}}}}}
       },
@@ -32,7 +33,7 @@
       "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
     }
   },
-  "frame_convention": "One shared frame (e.g. the section mosaic), full-res px [y, x]. A piece's image is transparent outside its tiles; its origin sits at start (or at a version's offsets[label]); image px x ds = full-res px. fixed pieces cannot be dragged. focus marks a spot to outline (e.g. the tile the question is about).",
+  "frame_convention": "One shared frame (e.g. the section mosaic), full-res px [y, x]. A piece's image is transparent outside its tiles; its origin sits at start (or at a version's offsets[label]); image px x ds = full-res px. fixed pieces cannot be dragged. tile_centres (optional, full-res [y, x] offsets from the piece origin, one per tile) let a click pick the piece whose tile centre is nearest, even under another piece; without them the piece box centre is used. focus marks a spot to outline (e.g. the tile the question is about).",
   "answers": [
     {"value": "placed", "label": "Save layout",
      "data": {"type": "object", "required": ["pieces"],
