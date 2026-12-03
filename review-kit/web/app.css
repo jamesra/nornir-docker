@@ -167,3 +167,11 @@ body.workspace main { margin: 0; height: 100%; min-height: 0; display: grid; gap
 .ws-side .bar.pieces button { min-height: 28px; padding: 2px 8px; font-size: .85rem; }
 .ws-side .nudge { grid-template-columns: repeat(3, 36px); }
 .ws-side .readout { font-size: .8rem; }
+
+/* look.js: one grid row per image window, so every row's sliders line up */
+.look-rows { flex-basis: 100%; display: grid; grid-template-columns: max-content max-content minmax(70px, 1fr) max-content minmax(70px, 1fr) max-content; gap: 4px 8px; align-items: center; }
+.look-rows[hidden] { display: none; }
+.look-rows input[type=range] { width: 100%; min-width: 0; }
+.look-name { font-weight: 600; white-space: nowrap; }
+.look-unit { color: var(--muted); font-size: 12px; }
+.look-rows > span:nth-child(6n) { color: var(--muted); font-size: 12px; white-space: nowrap; }

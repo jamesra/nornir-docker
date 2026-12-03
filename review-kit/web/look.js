@@ -96,12 +96,26 @@ function makeFilter() {
   };
 }
 
-// A bar with min/max sliders per window, Auto, Auto gamma and the window readout. groups() returns
+// A bar with Auto, Auto gamma and one row of min/max sliders per window, for any number of windows. groups() returns
 // [label, node, images] entries (re-read on each change, so nodes created later are included): the nodes with one
 // label share one window and gamma, measured over its images (one window keeps a mosaic's pieces alike).
+// The rows are one grid, so every row's sliders line up (James, 2026-12-03: "the A and B (etc...) slider rows need to
+// align on the X axis for however many images need adjusting"); with more than two windows the rows fold behind an
+// arrow ("Have an arrow to expand/hide if there are more than two images to adjust"), folded at first.
+const FOLD_AFTER = 2;
 export function lookBar(el, groups) {
-  const windows = new Map();  // label -> { auto, lo, hi, gamma, key, filter, row, min, max, readout }
-  const rows = el("span", { style: "display: contents" });
+  const windows = new Map();  // label -> { auto, lo, hi, gamma, filter, min, max, readout }
+  const rows = el("div", { class: "look-rows" });
+  let unfolded = false;
+  const toggle = el("button", { type: "button", class: "look-toggle", hidden: true,
+    onclick: () => { unfolded = !unfolded; fold(); } });
+  const fold = () => {
+    const many = windows.size > FOLD_AFTER;
+    toggle.hidden = !many;
+    rows.hidden = many && !unfolded;
+    toggle.textContent = `${many && unfolded ? "▾" : "▸"} ${windows.size} image windows`;
+    toggle.setAttribute("aria-expanded", String(!rows.hidden));
+  };
   const pending = new WeakSet();
   const apply = () => {
     const byLabel = new Map();
@@ -143,9 +157,11 @@ export function lookBar(el, groups) {
     max.addEventListener("input", () => {
       w.auto = false; w.hi = Math.max(+max.value, w.lo + 1); apply();
     });
-    rows.append(el("label", { style: "white-space: nowrap", title: "Display window of this image: values below min show black, above max white" },
-      label ? `${label} min` : "Min", min, "max", max), w.readout);
+    const tip = "Display window of this image: values below min show black, above max white";
+    rows.append(el("span", { class: "look-name", title: tip }, label || "Image"), el("span", { class: "look-unit" }, "min"), min,
+      el("span", { class: "look-unit" }, "max"), max, w.readout);
     windows.set(label, w);
+    fold();
     return w;
   };
   const autoBox = el("input", { type: "checkbox" });
@@ -157,5 +173,5 @@ export function lookBar(el, groups) {
     el("button", { type: "button", text: "Auto", title: "Min and max with 0.5% of the pixels clipped at each end (black borders left out), as Pyre's Auto",
       onclick: () => { windows.forEach(w => { w.auto = true; }); apply(); } }),
     el("label", { title: "Show the median pixel inside the window at mid grey (gamma), as Pyre and Viking do; off = gamma 1.0" }, autoBox, "Auto gamma"),
-    rows);
+    toggle, rows);
 }
