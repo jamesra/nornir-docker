@@ -737,3 +737,50 @@ def test_frame_overlay_shapes_checked(store):
         with pytest.raises(Invalid, match=why):
             store.submit([{**choose(), "type": "approve_images", "images": {"m": {"blob": b}},
                            "payload": {"frames": [{"label": "v9", "image": "m", "overlay": [bad]}]}}])
+
+
+def test_find_matches_one_question_views(store):
+    """find() builds every view in bulk; each must equal the one-question view (answers, held, children, applied)."""
+    a = store.submit([overlap(store)])[0]
+    store.answer(qid_int(a), {"answer": "no overlap"})
+    store.answer(qid_int(a), {"answer": "unsure", "note": "blurred"})
+    store.mark_applied(qid_int(a), {"by": "RC2"})
+    follow = store.submit([overlap(store, parent=a)])[0]
+    held = store.submit([overlap(store, blocked_by={"text": "after the follow-up", "question": follow})])[0]
+    plain = store.submit([overlap(store)])[0]
+    found = {q["id"]: q for q in store.find()}
+    assert set(found) == {a, follow, held, plain}
+    for qid, q in found.items():
+        assert q == store.question(qid_int(qid), history=False)
+    assert found[a]["latest"]["answer"] == "unsure" and found[a]["children"] == [follow]
+    assert found[held]["held"] is True and found[plain]["held"] is False
+    assert [x["answer"] for x in store.question(qid_int(a))["answers"]] == ["no overlap", "unsure"]
+    feed = store.answers_since(0)["answers"]
+    assert [x["answer"] for x in feed] == ["no overlap", "unsure"] and feed[0]["id"] == a
+
+
+def test_reads_do_not_wait_for_the_write_lock(store):
+    """Readers use their own connections: a held write lock (a slow write) does not block find() or question()."""
+    a = store.submit([overlap(store)])[0]
+    got = []
+    with store._lock:
+        t = threading.Thread(target=lambda: got.append((len(store.find()), store.question(qid_int(a))["id"])))
+        t.start()
+        t.join(10)
+    assert got == [(1, a)]
+
+
+def test_database_moves_off_the_data_folder(dirs, store):
+    """A db_path outside the data folder takes the old review.db's questions and answers once; the old file is kept as
+    review.db.moved, and the hourly snapshot copies the moved database back into the data folder."""
+    a = store.submit([overlap(store)])[0]
+    store.answer(qid_int(a), {"answer": "no overlap"})
+    store.close()
+    data, db = str(dirs / "data"), str(dirs / "local" / "review.db")
+    moved = Store(data, str(dirs / "schema"), str(dirs / "web"), check_links=False, db_path=db)
+    assert moved.question(qid_int(a))["latest"]["answer"] == "no overlap"
+    assert os.path.exists(os.path.join(data, "review.db.moved")) and not os.path.exists(os.path.join(data, "review.db"))
+    moved.answer(qid_int(moved.submit([overlap(moved)])[0]), {"answer": "unsure", "note": "blurred"})
+    again = Store(data, str(dirs / "schema"), str(dirs / "web"), check_links=False, db_path=db)  # no second move
+    assert len(again.find()) == 2
+    assert again.snapshot(os.path.join(data, "review-snapshot.db")) == 2

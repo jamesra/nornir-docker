@@ -9,7 +9,9 @@ COPY nornir-docker/review-kit/web /app/web
 
 ENV REVIEW_KIT_DATA=/data REVIEW_KIT_PORT=8097 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8097
-VOLUME /data
+# /db: the database on a local volume (SQLite's WAL does not work over the 9p bind mount of /data)
+RUN mkdir /db && chown 1000:1000 /db
+VOLUME /data /db
 USER 1000:1000
 HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8097/api/types', timeout=4)"
 CMD ["python", "/app/server/review_service.py"]

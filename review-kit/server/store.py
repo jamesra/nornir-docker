@@ -5,17 +5,19 @@ volumes and projects are rows that agents create. See nornir-docker/review-kit/R
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import glob
 import hashlib
 import json
 import os
+import queue
 import re
 import sqlite3
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -197,16 +199,46 @@ def check_link(url: str, timeout: float = 10.0) -> str | None:
     return "not reachable"
 
 
+def copy_database(src: str, dst: str) -> int:
+    """Copy an SQLite database with the backup API (consistent even while src is open); return its question count.
+
+    Writes dst.tmp, checks it, then renames it to dst, so a failed copy never leaves a half-written dst."""
+    tmp = dst + ".tmp"
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(tmp)
+    source = sqlite3.connect(src)
+    try:
+        target = sqlite3.connect(tmp)
+        try:
+            source.backup(target)
+            check = target.execute("PRAGMA integrity_check").fetchone()[0]
+            if check != "ok":
+                raise RuntimeError(f"copy of {src} failed its integrity check: {check}")
+            n = target.execute("SELECT count(*) FROM questions").fetchone()[0]
+        finally:
+            target.close()
+    finally:
+        source.close()
+    os.replace(tmp, dst)
+    return n
+
+
 class Store:
-    """All state of the review service. Thread safe: one connection guarded by a lock."""
+    """All state of the review service. Thread safe: writes go through one connection under a lock; reads take a
+    connection of their own from a pool, so they never queue behind the lock (WAL lets them run beside a write)."""
     data_dir: str
+    db_path: str
     types: TypeRegistry
     check_links: bool
     on_answer: Callable[[dict, dict], None] | None
     _db: sqlite3.Connection
     _lock: threading.RLock
+    _readers: queue.SimpleQueue
 
-    def __init__(self, data_dir: str, schema_dir: str, web_dir: str, check_links: bool = True) -> None:
+    def __init__(self, data_dir: str, schema_dir: str, web_dir: str, check_links: bool = True,
+                 db_path: str | None = None) -> None:
+        """db_path: the database file (default <data_dir>/review.db). It belongs on a local disk: SQLite's WAL
+        shared memory does not work over a network or 9p mount (2026-12-05: every request queued behind 9p I/O)."""
         self.data_dir = data_dir
         for sub in ("blobs", "archive"):
             os.makedirs(os.path.join(data_dir, sub), exist_ok=True)
@@ -217,14 +249,65 @@ class Store:
             self._answer_schema = json.load(f)
         self.check_links = check_links
         self.on_answer = None
+        self.db_path = db_path or os.path.join(data_dir, "review.db")
+        self._move_legacy_db()
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(os.path.join(data_dir, "review.db"), check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
+        self._readers = queue.SimpleQueue()
+        self._db = self._connect()
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA_SQL)
         # applied: the owner's mark that it acted on the latest answer (JSON {by, at, note?, answer}); added 2026-12-02
         if "applied" not in {r["name"] for r in self._db.execute("PRAGMA table_info(questions)")}:
             self._db.execute("ALTER TABLE questions ADD COLUMN applied TEXT")
+
+    def _move_legacy_db(self) -> None:
+        """When the database moved off the data folder and the new file doesn't exist yet, copy the old one there and
+        rename the old one to review.db.moved (kept, not deleted), so no question or answer is left behind."""
+        legacy = os.path.join(self.data_dir, "review.db")
+        if os.path.abspath(legacy) == os.path.abspath(self.db_path) or os.path.exists(self.db_path):
+            return
+        if not os.path.exists(legacy):
+            return
+        os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
+        n = copy_database(legacy, self.db_path)
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(legacy + suffix):
+                os.replace(legacy + suffix, legacy + ".moved" + suffix)
+        print(f"review.db: moved {n} questions from {legacy} to {self.db_path}; the old file is {legacy}.moved",
+              flush=True)
+
+    def _connect(self) -> sqlite3.Connection:
+        """A new connection to the database (rows as sqlite3.Row)."""
+        con = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30)
+        con.row_factory = sqlite3.Row
+        return con
+
+    @contextlib.contextmanager
+    def _reader(self) -> Iterator[sqlite3.Connection]:
+        """A read-only connection from the pool (opened when none is free), returned to the pool afterwards."""
+        try:
+            con = self._readers.get_nowait()
+        except queue.Empty:
+            con = self._connect()
+            con.execute("PRAGMA query_only=ON")
+        try:
+            yield con
+        finally:
+            self._readers.put(con)
+
+    def close(self) -> None:
+        """Close the write connection and every pooled read connection."""
+        with self._lock:
+            self._db.close()
+            while True:
+                try:
+                    self._readers.get_nowait().close()
+                except queue.Empty:
+                    break
+
+    def snapshot(self, path: str) -> int:
+        """Copy the database to path (the backup API; reads and writes go on meanwhile); return its question count."""
+        return copy_database(self.db_path, path)
 
     # ---- volumes and projects ------------------------------------------------------------------------------
     def _check_name(self, name: object, what: str = "name") -> None:
@@ -270,13 +353,13 @@ class Store:
 
     def volumes(self) -> dict[str, dict]:
         """Volume rows by name."""
-        with self._lock:
-            return {r["name"]: dict(r) for r in self._db.execute("SELECT * FROM volumes")}
+        with self._reader() as db:
+            return {r["name"]: dict(r) for r in db.execute("SELECT * FROM volumes")}
 
     def projects(self) -> dict[str, dict]:
         """Project rows by name."""
-        with self._lock:
-            return {r["name"]: dict(r) for r in self._db.execute("SELECT * FROM projects")}
+        with self._reader() as db:
+            return {r["name"]: dict(r) for r in db.execute("SELECT * FROM projects")}
 
     # ---- blobs ---------------------------------------------------------------------------------------------
     def put_blob(self, data: bytes, content_type: str) -> str:
@@ -499,15 +582,16 @@ class Store:
 
     def get_row(self, n: int) -> sqlite3.Row:
         """Question row, or raise NotFound."""
-        with self._lock:
-            row = self._db.execute("SELECT * FROM questions WHERE id=?", (n,)).fetchone()
+        with self._reader() as db:
+            row = db.execute("SELECT * FROM questions WHERE id=?", (n,)).fetchone()
         if row is None:
             raise NotFound(f"no question {qid_text(n)}")
         return row
 
     def _answers_of(self, n: int) -> list[dict]:
-        with self._lock:
-            rows = self._db.execute("SELECT * FROM answers WHERE qid=? ORDER BY id", (n,)).fetchall()
+        """Every answer of one question, oldest first."""
+        with self._reader() as db:
+            rows = db.execute("SELECT * FROM answers WHERE qid=? ORDER BY id", (n,)).fetchall()
         return [self._answer_out(r) for r in rows]
 
     @staticmethod
@@ -519,41 +603,74 @@ class Store:
             out["note"] = r["note"]
         return out
 
-    def _held(self, row: sqlite3.Row, doc: dict) -> bool:
+    @staticmethod
+    def _blocker(row: sqlite3.Row, doc: dict) -> int | None | bool:
+        """What holds a question: False (not held), True (held until released) or the id of the question it waits on
+        (held while that one is open). An unparseable blocker question id holds nothing."""
         blocked = doc.get("blocked_by")
         if not blocked or row["released"]:
             return False
         if "question" in blocked:
             try:
-                return self.get_row(qid_int(blocked["question"]))["status"] == "open"
+                return qid_int(blocked["question"])
             except NotFound:
                 return False
         return True
 
+    def _views(self, db: sqlite3.Connection, rows: list[sqlite3.Row], history: bool) -> list[dict]:
+        """Public views of question rows: three queries for any number of rows (answers, children, blockers)."""
+        if not rows:
+            return []
+        ids = json.dumps([r["id"] for r in rows])
+        if history:
+            answer_rows = db.execute("SELECT * FROM answers WHERE qid IN (SELECT value FROM json_each(?)) ORDER BY id",
+                                     (ids,)).fetchall()
+        else:  # only the latest answer of each
+            answer_rows = db.execute("SELECT * FROM answers WHERE id IN (SELECT max(id) FROM answers WHERE qid IN"
+                                     " (SELECT value FROM json_each(?)) GROUP BY qid)", (ids,)).fetchall()
+        answers: dict[int, list[dict]] = {}
+        for r in answer_rows:
+            answers.setdefault(r["qid"], []).append(self._answer_out(r))
+        kids: dict[int, list[str]] = {}
+        for r in db.execute("SELECT parent, id FROM questions WHERE parent IN (SELECT value FROM json_each(?))"
+                            " ORDER BY id", (ids,)):
+            kids.setdefault(r["parent"], []).append(qid_text(r["id"]))
+        docs = [json.loads(r["doc"]) for r in rows]
+        blockers = [self._blocker(r, d) for r, d in zip(rows, docs, strict=True)]
+        waits = [b for b in blockers if not isinstance(b, bool)]
+        open_blockers = {r["id"] for r in db.execute(
+            "SELECT id FROM questions WHERE status='open' AND id IN (SELECT value FROM json_each(?))",
+            (json.dumps(waits),))} if waits else set()
+        out = []
+        for row, doc, blocker in zip(rows, docs, blockers, strict=True):
+            n = row["id"]
+            mine = answers.get(n, [])
+            held = blocker if isinstance(blocker, bool) else blocker in open_blockers
+            q = {**doc, "id": qid_text(n), "status": row["status"], "held": held, "created": row["created"],
+                 "changed": row["changed"], "latest": mine[-1] if mine else None, "children": kids.get(n, [])}
+            if row["applied"]:
+                applied = json.loads(row["applied"])
+                # stale: James answered again after the owner applied, so there is something new to act on
+                q["applied"] = {**applied, "stale": bool(mine) and mine[-1]["cursor"] != applied["answer"]}
+            if history:
+                q["answers"] = mine
+            out.append(q)
+        return out
+
     def question(self, n: int, history: bool = True) -> dict:
         """Public view of one question: its envelope plus id, status, held, answers and children."""
-        row = self.get_row(n)
-        doc = json.loads(row["doc"])
-        answers = self._answers_of(n)
-        with self._lock:
-            kids = [qid_text(r["id"]) for r in self._db.execute("SELECT id FROM questions WHERE parent=? ORDER BY id", (n,))]
-        out = {**doc, "id": qid_text(n), "status": row["status"], "held": self._held(row, doc),
-               "created": row["created"], "changed": row["changed"], "latest": answers[-1] if answers else None,
-               "children": kids}
-        if row["applied"]:
-            applied = json.loads(row["applied"])
-            # stale: James answered again after the owner applied, so there is something new to act on
-            out["applied"] = {**applied, "stale": bool(answers) and answers[-1]["cursor"] != applied["answer"]}
-        if history:
-            out["answers"] = answers
-        return out
+        with self._reader() as db:
+            row = db.execute("SELECT * FROM questions WHERE id=?", (n,)).fetchone()
+            if row is None:
+                raise NotFound(f"no question {qid_text(n)}")
+            return self._views(db, [row], history)[0]
 
     def find(self, volume: str | None = None, project: str | None = None, section: int | None = None,
              qtype: str | None = None, status: str | None = None, batch: str | None = None,
              owner: str | None = None, dispatcher_item: int | None = None, transform_kind: str | None = None,
              transform_name: str | None = None, held: bool | None = None) -> list[dict]:
         """Questions matching every given filter, oldest first. status 'open' excludes nothing else; held is separate."""
-        sql, args = "SELECT id FROM questions WHERE 1=1", []
+        sql, args = "SELECT * FROM questions WHERE 1=1", []
         for column, value in (("volume", volume), ("project", project), ("type", qtype), ("status", status),
                               ("batch", batch), ("owner", owner), ("dispatcher_item", dispatcher_item),
                               ("transform_kind", transform_kind), ("transform_name", transform_name)):
@@ -563,9 +680,8 @@ class Store:
         if section is not None:
             sql += " AND id IN (SELECT qid FROM question_sections WHERE section=?)"
             args.append(section)
-        with self._lock:
-            ids = [r["id"] for r in self._db.execute(sql + " ORDER BY id", args)]
-        found = [self.question(n, history=False) for n in ids]
+        with self._reader() as db:
+            found = self._views(db, db.execute(sql + " ORDER BY id", args).fetchall(), history=False)
         return [q for q in found if held is None or q["held"] == held]
 
     # ---- answers -------------------------------------------------------------------------------------------
@@ -630,13 +746,16 @@ class Store:
         without the asking session's local files. latest: the newest `limit` answers instead, newest first (the
         site's Recent answers page, so James can find and change one; q000351)."""
         order = "a.id DESC" if latest else "a.id"
-        with self._lock:
-            rows = self._db.execute("SELECT a.*, q.id AS q FROM answers a JOIN questions q ON q.id=a.qid"
-                                    f" WHERE a.id>? ORDER BY {order} LIMIT ?", (since, limit)).fetchall()
+        with self._reader() as db:
+            rows = db.execute("SELECT a.*, q.id AS q FROM answers a JOIN questions q ON q.id=a.qid"
+                              f" WHERE a.id>? ORDER BY {order} LIMIT ?", (since, limit)).fetchall()
+            qrows = db.execute("SELECT * FROM questions WHERE id IN (SELECT value FROM json_each(?))",
+                               (json.dumps(sorted({r["q"] for r in rows})),)).fetchall()
+            views = {qid_int(v["id"]): v for v in self._views(db, qrows, history=False)}
         out, cursor = [], since
         for r in rows:
             cursor = r["id"]
-            q = self.question(r["q"], history=False)
+            q = views[r["q"]]
             if not all(v is None or feed_match(q, k, v) for k, v in filters.items()):
                 continue
             out.append({"id": q["id"], "type": q["type"], "project": q["project"], "subject": q["subject"],

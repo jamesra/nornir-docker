@@ -6,7 +6,9 @@
 #
 #   pwsh D:\src\git\connectomes-deploy\stack.ps1 review-kit up|rebuild|logs|down
 #
-# Data (review.db, blobs/, archive/, v1 sets/ and answers/) lives in STACK_DATA_DIR (D:\Docker\Data\review-kit).
+# Data (blobs/, archive/, v1 sets/ and answers/) lives in STACK_DATA_DIR (D:\Docker\Data\review-kit). review.db is on
+# the named volume db: SQLite's WAL shared memory does not work over the 9p bind mount of D: (2026-12-05: every request
+# queued behind 9p I/O). An hourly copy goes to STACK_DATA_DIR/review-snapshot.db, so backups of D: hold the answers.
 # Relay for hosts that can't reach the container: the inbox is read over https from storage2
 # (REVIEW_KIT_RELAY_INBOX_URL); answer files go to the relay-out CIFS volume, which rogue1 serves over http.
 name: review-kit
@@ -22,15 +24,18 @@ services:
       REVIEW_KIT_MQTT: ${REVIEW_KIT_MQTT:-}
       REVIEW_KIT_RELAY_INBOX_URL: ${REVIEW_KIT_RELAY_INBOX_URL:-}
       REVIEW_KIT_RELAY_OUT: /relay-out
+      REVIEW_KIT_DB: /db/review.db
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ${STACK_DATA_DIR:?STACK_DATA_DIR must be set (stack.ps1 exports it)}:/data
+      - db:/db
       - relay-out:/relay-out
     ports:
       - "${REVIEW_KIT_BIND_HOST:-127.0.0.1}:${REVIEW_KIT_HOST_PORT:-8097}:8097"
 
 volumes:
+  db:
   relay-out:
     driver: local
     driver_opts:

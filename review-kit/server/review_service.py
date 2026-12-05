@@ -4,7 +4,10 @@ usage: review_service.py [--data /data] [--port 8097] [--host 0.0.0.0]
 
 Runs in the internal-only review-kit container (James, 2026-12-01: "I want it internal only"). Formats, routes and the
 relay are described in nornir-docker/review-kit/README.md. Environment:
-  REVIEW_KIT_DATA, REVIEW_KIT_PORT      data folder (review.db, blobs/, archive/), port
+  REVIEW_KIT_DATA, REVIEW_KIT_PORT      data folder (blobs/, archive/, review.db by default), port
+  REVIEW_KIT_DB                         the database file (default <data>/review.db); keep it on a local disk, not 9p
+                                        or a network mount. When it is elsewhere, an hourly copy goes to
+                                        <data>/review-snapshot.db, so the data folder's backups hold the answers too
   REVIEW_KIT_SCHEMA, REVIEW_KIT_WEB     schema and web folders (default: next to this file's folder)
   REVIEW_KIT_MQTT                       broker host:port for answer events (unset: no events)
   REVIEW_KIT_RELAY_INBOX_URL            https listing of the relay inbox on storage2 (unset: no relay)
@@ -250,7 +253,12 @@ def _find_args(filters: dict[str, Any]) -> dict[str, Any]:
 
 
 def background(store: Store, relay: Relay | None) -> None:
-    """Hourly cleanup and the relay loop, each in its own daemon thread."""
+    """Hourly cleanup (and snapshot of a database kept outside the data folder) and the relay loop, each in its own
+    daemon thread."""
+    snapshot = None
+    if os.path.dirname(os.path.abspath(store.db_path)) != os.path.abspath(store.data_dir):
+        snapshot = os.path.join(store.data_dir, "review-snapshot.db")
+
     def cleanup_loop() -> None:
         stop = threading.Event()
         while True:
@@ -260,6 +268,11 @@ def background(store: Store, relay: Relay | None) -> None:
                     print(f"cleanup: removed {removed} closed questions (archived)", flush=True)
             except Exception:  # noqa: BLE001 - keep the loop alive; the log has the traceback
                 traceback.print_exc()
+            if snapshot:
+                try:
+                    store.snapshot(snapshot)
+                except Exception:  # noqa: BLE001 - keep the loop alive; the log has the traceback
+                    traceback.print_exc()
             stop.wait(3600)
     threading.Thread(target=cleanup_loop, daemon=True).start()
     if relay:
@@ -275,10 +288,10 @@ def background(store: Store, relay: Relay | None) -> None:
 
 
 def make_service(data: str, schema: str, web: str, check_links: bool, mqtt: str | None,
-                 relay_inbox: str | None, relay_out: str | None) -> Service:
+                 relay_inbox: str | None, relay_out: str | None, db: str | None = None) -> Service:
     """Build the store, relay and service (also used by tests)."""
     global SERVICE
-    store = Store(data, schema, web, check_links=check_links)
+    store = Store(data, schema, web, check_links=check_links, db_path=db)
     relay = None
     if relay_inbox and relay_out:
         relay = Relay(store, relay_inbox, relay_out, log=lambda m: print(m, flush=True))
@@ -297,9 +310,9 @@ def main() -> None:
     service = make_service(args.data, env("REVIEW_KIT_SCHEMA", os.path.join(HERE, "schema")),
                            env("REVIEW_KIT_WEB", os.path.join(HERE, "web")), env("REVIEW_KIT_CHECK_LINKS") != "0",
                            env("REVIEW_KIT_MQTT") or None, env("REVIEW_KIT_RELAY_INBOX_URL") or None,
-                           env("REVIEW_KIT_RELAY_OUT") or None)
+                           env("REVIEW_KIT_RELAY_OUT") or None, env("REVIEW_KIT_DB") or None)
     background(service.store, service.relay)
-    print(f"review service: {args.host}:{args.port}, data {args.data}, types {sorted(service.store.types.all())},"
+    print(f"review service: {args.host}:{args.port}, data {args.data}, db {service.store.db_path}, types {sorted(service.store.types.all())},"
           f" mqtt {service.mqtt or 'off'}, relay {'on' if service.relay else 'off'}", flush=True)
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
 
