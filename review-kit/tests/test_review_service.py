@@ -458,6 +458,26 @@ def test_relay_import_answers_and_errors(store, tmp_path):
         httpd.shutdown()
 
 
+def test_store_relay_batch_rows(store):
+    """relay_batches rows round trip, INSERT OR REPLACE keeps one row per batch, and the two listings filter."""
+    def row(batch, **fields):
+        base = {"batch": batch, "stamp": None, "imported": None, "ids": None, "error": None, "withdraw_stamp": None,
+                "answers_written": 0}
+        return {**base, **fields}
+
+    assert store.relay_batch("a") is None
+    ok = row("a", stamp="s1", imported="t1", ids='["q1"]', withdraw_stamp="w1", answers_written=7)
+    store.put_relay_batch(ok)
+    assert store.relay_batch("a") == ok
+    store.put_relay_batch({**ok, "answers_written": -1})  # replaces, never duplicates
+    assert store.relay_batch("a")["answers_written"] == -1
+    bad = row("b", stamp="s2", error="unknown project")
+    store.put_relay_batch(bad)
+    store.put_relay_batch(row("c"))  # neither imported nor failed
+    assert store.relay_batch_errors() == [{"batch": "b", "error": "unknown project"}]
+    assert [r["batch"] for r in store.relay_imported_batches()] == ["a"]
+
+
 def test_relay_retries_a_dropped_fetch_without_error_file(store, tmp_path, monkeypatch):
     """storage2 dropping the connection is no refusal: no error.txt, and the next pass imports the same READY."""
     inbox, outbox = tmp_path / "inbox", tmp_path / "out"

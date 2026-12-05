@@ -361,6 +361,31 @@ class Store:
         with self._reader() as db:
             return {r["name"]: dict(r) for r in db.execute("SELECT * FROM projects")}
 
+    # ---- relay batches (kept by relay.Relay) ---------------------------------------------------------------
+    def relay_batch(self, name: str) -> dict | None:
+        """The relay_batches row of batch name, or None when the relay has not seen it."""
+        with self._lock:
+            row = self._db.execute("SELECT * FROM relay_batches WHERE batch=?", (name,)).fetchone()
+        return dict(row) if row else None
+
+    def put_relay_batch(self, row: dict) -> None:
+        """Insert or replace a relay_batches row (every column of the table is a key of row)."""
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO relay_batches VALUES (?,?,?,?,?,?,?)",
+                             (row["batch"], row["stamp"], row["imported"], row["ids"], row["error"],
+                              row["withdraw_stamp"], row["answers_written"]))
+
+    def relay_batch_errors(self) -> list[dict]:
+        """{batch, error} of every relay batch whose last import failed."""
+        with self._lock:
+            rows = self._db.execute("SELECT batch, error FROM relay_batches WHERE error IS NOT NULL").fetchall()
+        return [dict(r) for r in rows]
+
+    def relay_imported_batches(self) -> list[sqlite3.Row]:
+        """The relay_batches rows of every imported batch (ids set)."""
+        with self._lock:
+            return self._db.execute("SELECT * FROM relay_batches WHERE ids IS NOT NULL").fetchall()
+
     # ---- blobs ---------------------------------------------------------------------------------------------
     def put_blob(self, data: bytes, content_type: str) -> str:
         """Store bytes once by content; return '<sha256>.<ext>'."""

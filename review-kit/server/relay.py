@@ -105,18 +105,13 @@ class Relay:
         os.makedirs(outbox, exist_ok=True)
 
     def _batch_row(self, name: str) -> dict | None:
-        with self.store._lock:
-            row = self.store._db.execute("SELECT * FROM relay_batches WHERE batch=?", (name,)).fetchone()
-        return dict(row) if row else None
+        return self.store.relay_batch(name)
 
     def _save_row(self, name: str, **fields: object) -> None:
         row = self._batch_row(name) or {"batch": name, "stamp": None, "imported": None, "ids": None, "error": None,
                                         "withdraw_stamp": None, "answers_written": 0}
         row.update(fields)
-        with self.store._lock, self.store._db:
-            self.store._db.execute("INSERT OR REPLACE INTO relay_batches VALUES (?,?,?,?,?,?,?)",
-                                   (row["batch"], row["stamp"], row["imported"], row["ids"], row["error"],
-                                    row["withdraw_stamp"], row["answers_written"]))
+        self.store.put_relay_batch(row)
 
     def _write(self, name: str, text: str) -> None:
         tmp = os.path.join(self.outbox, name + ".tmp")
@@ -126,9 +121,7 @@ class Relay:
 
     def errors(self) -> list[dict]:
         """Batches whose last import failed."""
-        with self.store._lock:
-            rows = self.store._db.execute("SELECT batch, error FROM relay_batches WHERE error IS NOT NULL").fetchall()
-        return [dict(r) for r in rows]
+        return self.store.relay_batch_errors()
 
     def import_once(self) -> None:
         """One pass: import new or re-READY batches, apply withdrawals, rewrite changed answer files."""
@@ -212,9 +205,7 @@ class Relay:
 
     def write_answers(self) -> None:
         """Rewrite <outbox>/<batch>.json for every imported batch whose answers or statuses changed."""
-        with self.store._lock:
-            rows = self.store._db.execute("SELECT * FROM relay_batches WHERE ids IS NOT NULL").fetchall()
-        for row in rows:
+        for row in self.store.relay_imported_batches():
             ids = json.loads(row["ids"])
             questions = {}
             newest = 0
