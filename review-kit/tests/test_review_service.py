@@ -683,6 +683,24 @@ def test_image_overlap_not_aligned(store):
     assert store.question(n)["latest"]["data"]["frames"] == ["a", "b"]
 
 
+def test_image_overlap_remove_names_its_tiles(store):
+    """James, 2026-12-05 (q000824): remove the magenta tile, the green tile, or both; no frames still means green."""
+    b = blob(store)
+    q = {**choose(project="rc2-11"), "type": "image_overlap", "subject": {"volume": "RC2", "sections": [1619]},
+         "images": {"a": {"blob": b}, "b": {"blob": b}},
+         "payload": {"a": {"image": "a", "ds": 4, "label": "tile 537"}, "b": {"image": "b", "ds": 4, "label": "tile 569"}}}
+    [qid] = store.submit([q])
+    n = qid_int(qid)
+    for bad in (["c"], [], ["a", "a"], ["a", "b", "a"]):
+        with pytest.raises(Invalid):
+            store.answer(n, {"answer": "remove", "data": {"frames": bad}})
+    store.answer(n, {"answer": "remove", "data": {"transform": {"translate": [0, 3604]}}})
+    assert "frames" not in store.question(n)["latest"]["data"]
+    for frames in (["a"], ["b"], ["a", "b"]):
+        store.answer(n, {"answer": "remove", "data": {"frames": frames, "transform": {"translate": [0, 3604]}}})
+        assert store.question(n)["latest"]["data"]["frames"] == frames
+
+
 def test_unsure_keeps_the_hand_placement(store):
     """James, 2026-12-02: an unsure answer also saves where he left B."""
     b = blob(store)

@@ -121,7 +121,9 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
     st => { off = st.off.slice(); rot = st.rot; scl = st.scl; marks.length = 0; st.marks.forEach(m => marks.push(m.slice())); layout(); },
     () => !!box && box.isConnected);
   // Removal is not undone downstream ("not asked again"): one confirm.
-  const confirmRemove = () => window.confirm(`Leave ${tileCount(q, "b") > 1 ? "these green tiles" : "this green tile"} out of the mosaic for good?`);
+  const removeWhat = frames => frames.length === 2 ? (tileCount(q, "b") > 1 ? "the magenta tile and these green tiles" : "both tiles")
+    : frames[0] === "a" ? "this magenta tile" : tileCount(q, "b") > 1 ? "these green tiles" : "this green tile";
+  const confirmRemove = frames => window.confirm(`Leave ${removeWhat(frames)} out of the mosaic for good?`);
   const withMarks = data => (marks.length ? { ...(data || {}), marks: marks.map(m => m.slice()) } : data);
 
   function layout() {
@@ -268,10 +270,12 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
       ctx.embedded ? null : el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure", title: "Saves where B is now too, so the agent (or your note) can refer to it",
         onclick: () => ctx.answer("unsure", withMarks({ transform: transform(), precision: precision() })) }),
       // James (2026-12-02, q000565): "I recommend removing green tile from the mosaic. That should be an answer option".
-      ctx.embedded ? null : el("button", { type: "button", "data-choice": "remove", class: "danger" + (chosen === "remove" ? " chosen" : ""),
-        text: tileCount(q, "b") > 1 ? "Remove green tiles from the mosaic" : "Remove green tile from the mosaic",
-        title: "Leave B's tiles out of the mosaic (damaged, or not worth placing); saves where B is now too",
-        onclick: () => confirmRemove() && ctx.answer("remove", withMarks({ transform: transform(), precision: precision() })) })),
+      // James (2026-12-05, q000824): when A is a single tile too, also "Remove magenta tile" and "Remove both tiles".
+      ...(ctx.embedded ? [] : removeOptions(q).map(([frames, text]) => el("button", {
+        type: "button", "data-choice": "remove", "data-frames": frames.join(),
+        class: "danger" + (chosen === "remove" && removedFrames(ctx.latest) === frames.join() ? " chosen" : ""), text,
+        title: "Leave these tiles out of the mosaic (damaged, or not worth placing); saves where B is now too",
+        onclick: () => confirmRemove(frames) && ctx.answer("remove", withMarks({ frames, transform: transform(), precision: precision() })) })))),
     ctx.embedded ? null : el("div", { class: "bar" }, markBtn, clearMarksBtn, markCount),
     ctx.embedded ? null : notAlignedBar(q, ctx, withMarks));
   shared.withMarks = withMarks;
@@ -289,8 +293,26 @@ function tileCount(q, side) {
   const t = q.payload[side].tiles;
   if (Array.isArray(t)) return t.length;
   if (typeof t === "number") return t;
-  if (side === "a") return Infinity;  // A is the main body around B unless the payload says otherwise
+  // A is the main body around B unless the payload says otherwise; a frame labelled "tile <n>" is that one tile.
+  if (side === "a") return /^tile \d+$/.test(q.payload.a.label || "") ? 1 : Infinity;
   return (q.subject.items || []).filter(x => /^tile /.test(x)).length;
+}
+
+// Remove answers, [frames, button text]: green (B) always; magenta (A) and both only when A is a single tile, since
+// A is otherwise the main body the question joins B to.
+function removeOptions(q) {
+  const many = tileCount(q, "b") > 1;
+  const opts = [[["b"], many ? "Remove green tiles from the mosaic" : "Remove green tile from the mosaic"]];
+  if (tileCount(q, "a") === 1) {
+    opts.push([["a"], "Remove magenta tile from the mosaic"],
+      [["a", "b"], many ? "Remove magenta and green tiles from the mosaic" : "Remove both tiles from the mosaic"]);
+  }
+  return opts;
+}
+
+// The frames a remove answer took out; answers before 2026-12-05 carry none and mean B.
+function removedFrames(latest) {
+  return (((latest && latest.data) || {}).frames || ["b"]).slice().sort().join();
 }
 
 function notAlignedBar(q, ctx, withMarks) {
