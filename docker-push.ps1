@@ -10,6 +10,14 @@
   skipped with a warning when you push the default set, and is an error when
   you named that image.
 
+  Versioned tags (<variant>-<VERSION>, <VERSION>, and the Viking revision tags)
+  are immutable. A versioned tag is pushed only when GHCR does not have it yet;
+  if GHCR already has it on the same digest it is skipped. If any selected
+  versioned tag exists on GHCR with a different digest, or its check fails,
+  nothing is pushed: the error names the tag, the GHCR digest and the local
+  one. Bump VERSION (nornir-bump-version) and rebuild. -Force does not change
+  this. Floating tags (cupy, prod, latest, dev, ...) still move to the new image.
+
   prod and cupy are release images: their org.opencontainers.image.version and
   .revision labels must equal this checkout's VERSION and git HEAD. If any
   selected one does not (a failed or partial build left an older image), nothing
@@ -31,8 +39,11 @@
   stamps org.opencontainers.image.revision with the Viking commit. They push as
   ghcr.io/<Owner>/<name>:latest and :<first 8 characters of that revision>. An
   image with no revision label, or one built from a dirty checkout, is refused
-  unless -Force (then the version tag falls back to the Viking checkout's short
-  SHA, read from VIKING_REPO_ROOT_HOST or a Viking checkout next to the monorepo).
+  unless -Force (then the revision tag falls back to the Viking checkout's short
+  SHA, read from VIKING_REPO_ROOT_HOST or a Viking checkout next to the monorepo;
+  for viking-segmentation-server, whose source is now Sam2Trainer's
+  SegmentationServer, from SAM2TRAINER_REPO_ROOT_HOST or a Sam2Trainer checkout
+  next to the monorepo).
 
   Not in this catalogue: eclipse-mosquitto:2 and nginx (public upstream images).
 
@@ -60,12 +71,13 @@
   Show this help and exit. `-?` does the same.
 
 .PARAMETER Force
-  Push selected images even when the remote digest already matches, and push
+  Push floating tags even when the remote digest already matches, and push
   release images whose labels do not match VERSION and HEAD (with a warning).
+  Never re-pushes a versioned tag that GHCR already has.
 
 .PARAMETER DryRun
   Print docker tag/push commands without running them. Still skips unchanged
-  images unless -Force.
+  images unless -Force, and still refuses versioned tags GHCR already has.
 
 .PARAMETER MaxAgeHours
   Warn (do not fail) if a local image that will be pushed was created more than
@@ -198,12 +210,61 @@ function Test-RemoteDigestMatchesLocal {
     return $RepoDigests -contains $needle
 }
 
-function Get-VikingShortSha {
-    <# Short HEAD SHA of the Viking checkout (VIKING_REPO_ROOT_HOST, else ../Viking). '' when not found. #>
-    $candidates = @($env:VIKING_REPO_ROOT_HOST, (Join-Path (Split-Path -Parent $RepoRoot) 'Viking')) |
+function Get-VersionTagPushDecision {
+    <#
+    .SYNOPSIS
+      Decide whether a versioned tag may be pushed. Versioned tags are immutable.
+    .DESCRIPTION
+      2026-12-06: re-pushing a changed image under an existing versioned tag moved nornir:cupy-1.7.6,
+      prod-1.7.6, nornir-dashboard:1.7.6 and nornir-annotation-gallery:1.7.6 to new digests, so a
+      versioned tag no longer named one build. A versioned tag is pushed only when it is absent on
+      GHCR. No network access: $Remote is a Get-GhcrTagDigest result, $RepoDigests the local image's
+      RepoDigests. Returns @{ Decision = 'push' | 'skip' | 'refuse'; Reason = '...' }.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$RemoteRepo,
+        [Parameter(Mandatory)][string]$Tag,
+        [AllowEmptyCollection()][string[]]$RepoDigests = @(),
+        [Parameter(Mandatory)]$Remote,
+        [string]$LocalLabel = '',
+        [string]$BumpHint = 'bump VERSION'
+    )
+    $reference = "${RemoteRepo}:$Tag"
+    if ($Remote.Status -eq 'absent') {
+        return @{ Decision = 'push'; Reason = '' }
+    }
+    if ($Remote.Status -ne 'ok') {
+        return @{
+            Decision = 'refuse'
+            Reason = "could not read $reference from GHCR ($($Remote.Detail)), so cannot confirm the versioned tag is new; fix the registry check and rerun"
+        }
+    }
+    if (Test-RemoteDigestMatchesLocal -RemoteRepo $RemoteRepo -RepoDigests $RepoDigests -Remote $Remote) {
+        return @{ Decision = 'skip'; Reason = '' }
+    }
+    $prefix = "${RemoteRepo}@"
+    $localDigests = @($RepoDigests | Where-Object { $_ -and $_.StartsWith($prefix) } | ForEach-Object { $_.Substring($prefix.Length) })
+    $localText = if ($localDigests.Count) { $localDigests -join ', ' } else { "not yet pushed to $RemoteRepo" }
+    return @{
+        Decision = 'refuse'
+        Reason = "$reference already exists on GHCR with digest $($Remote.Digest); local $LocalLabel is $localText. Versioned tags are immutable: $BumpHint and rebuild"
+    }
+}
+
+function Get-CheckoutShortSha {
+    <#
+      Short HEAD SHA of a sibling checkout: the path in env var $EnvName, else ../$SiblingName next to
+      the monorepo. $Marker is a path that must exist in it. '' when not found.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$EnvName,
+        [Parameter(Mandatory)][string]$SiblingName,
+        [Parameter(Mandatory)][string]$Marker
+    )
+    $candidates = @([Environment]::GetEnvironmentVariable($EnvName), (Join-Path (Split-Path -Parent $RepoRoot) $SiblingName)) |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
     foreach ($root in $candidates) {
-        if (-not (Test-Path -LiteralPath (Join-Path $root 'Servers/SegmentationServer'))) {
+        if (-not (Test-Path -LiteralPath (Join-Path $root $Marker))) {
             continue
         }
         $sha = & git -C $root rev-parse --short HEAD 2>$null
@@ -242,7 +303,9 @@ function Get-PushCatalogue {
         [Parameter(Mandatory)][string]$Version
     )
     $nornir = "ghcr.io/$OwnerName/nornir"
-    $vikingSha = Get-VikingShortSha
+    $vikingSha = Get-CheckoutShortSha -EnvName 'VIKING_REPO_ROOT_HOST' -SiblingName 'Viking' -Marker 'deploy/stacks.psd1'
+    # The segmentation server moved from Viking to Sam2Trainer (jamesra/Sam2SegmentationTrainer) on 2026-11-20.
+    $segmentationSha = Get-CheckoutShortSha -EnvName 'SAM2TRAINER_REPO_ROOT_HOST' -SiblingName 'Sam2Trainer' -Marker 'SegmentationServer/segmentation_server'
     return @(
         @{
             Key = 'dev'; Local = 'nornir:dev'; RemoteRepo = $nornir; Floating = 'dev'; VersionTag = "dev-$Version"
@@ -294,7 +357,7 @@ function Get-PushCatalogue {
         (New-VikingCatalogueItem -Key 'annotation' -Name 'viking-annotation' -Stack 'viking-annotation' -OwnerName $OwnerName -FallbackVersion $vikingSha),
         (New-VikingCatalogueItem -Key 'corrections' -Name 'viking-corrections' -Stack 'viking-corrections' -OwnerName $OwnerName -FallbackVersion $vikingSha),
         (New-VikingCatalogueItem -Key 'certs' -Name 'viking-certs' -Stack 'viking-certs' -OwnerName $OwnerName -FallbackVersion $vikingSha),
-        (New-VikingCatalogueItem -Key 'segmentation' -Name 'viking-segmentation-server' -Stack 'viking-segmentation' -OwnerName $OwnerName -FallbackVersion $vikingSha -Aliases @('seg', 'viking-segmentation'))
+        (New-VikingCatalogueItem -Key 'segmentation' -Name 'viking-segmentation-server' -Stack 'viking-segmentation' -OwnerName $OwnerName -FallbackVersion $segmentationSha -Aliases @('seg', 'viking-segmentation'))
     )
 }
 
@@ -361,6 +424,7 @@ function Get-ImagePushPlan {
         Action = 'skip'
         RevisionProblem = ''
         StaleProblem = ''
+        VersionProblem = ''
         RepoDigests = @()
     }
     $repoDigests = Get-LocalRepoDigests -LocalTag $Item.Local
@@ -442,8 +506,16 @@ function Get-ImagePushPlan {
         $plan.VersionState = 'n/a'
     }
 
+    $versionDecision = $null
+    if ($hasVersion) {
+        $bumpHint = if ($Item.VersionFrom -eq 'revision') { 'commit to Viking' } else { 'bump VERSION' }
+        $versionDecision = Get-VersionTagPushDecision -RemoteRepo $Item.RemoteRepo -Tag $Item.VersionTag `
+            -RepoDigests $repoDigests -Remote $versionRemote -LocalLabel "$($Item.Local) ($id)" -BumpHint $bumpHint
+    }
+
     $plan.PushFloating = $Force -or ($plan.FloatingState -ne 'clean')
-    $plan.PushVersion = $hasVersion -and ($Force -or ($plan.VersionState -ne 'clean'))
+    # Never -Force: a versioned tag is pushed only when GHCR does not have it yet.
+    $plan.PushVersion = $hasVersion -and ($versionDecision.Decision -eq 'push')
     if ($plan.RevisionProblem -and -not $Force) {
         $plan.PushFloating = $false
         $plan.PushVersion = $false
@@ -454,6 +526,12 @@ function Get-ImagePushPlan {
         $plan.PushFloating = $false
         $plan.PushVersion = $false
         $plan.Action = "refuse (stale: $($plan.StaleProblem); rebuild with $($plan.Rebuild))"
+        return $plan
+    }
+    if ($versionDecision -and $versionDecision.Decision -eq 'refuse') {
+        $plan.VersionProblem = $versionDecision.Reason
+        $plan.PushFloating = $false
+        $plan.Action = "refuse (versioned tag :$($Item.VersionTag) exists with another digest; $bumpHint)"
         return $plan
     }
     if ($plan.PushFloating -and $plan.PushVersion) {
@@ -532,7 +610,7 @@ if ($List) {
         Write-Host ("{0,-36} {1,-10} {2,-28} {3}" -f $plan.Local, $plan.FloatingState, $versionLabel, $plan.Action)
     }
     Write-Host ''
-    Write-Host 'clean = GHCR tag digest is already on this local image. dirty = tag missing or different. missing = not built locally. unknown = registry check failed (a push will be attempted).'
+    Write-Host 'clean = GHCR tag digest is already on this local image. dirty = tag missing or different. missing = not built locally. unknown = registry check failed (a floating tag is pushed anyway; a versioned tag is refused). A versioned tag that is dirty on GHCR is never re-pushed: bump VERSION.'
     if (-not $explicit) {
         Write-Host 'Opt-in (pass -Images, or the group viking / backend): identity, annotation, corrections, certs, segmentation.'
     }
@@ -550,6 +628,14 @@ if ($stale.Count) {
             ($lines -join "`n"))
     }
     Write-Warning ("-Force: pushing images not built from this checkout`n" + ($lines -join "`n"))
+}
+
+# Versioned tags are immutable (no override): if any selected versioned tag already exists on GHCR with a
+# different digest, or could not be checked, push nothing, so the run does not half-publish.
+$taken = @($plans | Where-Object { $_.VersionProblem })
+if ($taken.Count) {
+    $lines = $taken | ForEach-Object { "  $($_.Local): $($_.VersionProblem)" }
+    Write-Error ("Not pushing anything: versioned tags are immutable`n" + ($lines -join "`n"))
 }
 
 $pushed = 0
@@ -600,7 +686,7 @@ foreach ($plan in $plans) {
         $pushed++
     }
     elseif ([string]::IsNullOrWhiteSpace($plan.VersionTag)) {
-        Write-Warning "  No versioned tag for $($plan.Local) (Viking checkout not found; set VIKING_REPO_ROOT_HOST)."
+        Write-Warning "  No versioned tag for $($plan.Local) (source checkout not found; set VIKING_REPO_ROOT_HOST, or SAM2TRAINER_REPO_ROOT_HOST for segmentation)."
     }
     else {
         Write-Host "  Unchanged. Skipping $($plan.RemoteRepo):$($plan.VersionTag)"

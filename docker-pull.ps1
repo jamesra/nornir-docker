@@ -25,7 +25,8 @@
   build.
 
   Not in this catalogue: eclipse-mosquitto:2 (public), and the other Viking
-  images (grpc-annotation-service, section-correction-service, identity-*).
+  images (viking-annotation, viking-corrections, viking-identity,
+  viking-certs). `stack.ps1 <stack> pull` in connectomes-deploy pulls those.
 
 .PARAMETER Owner
   GHCR namespace. Default: jamesra (or $env:NORNIR_GHCR_OWNER).
