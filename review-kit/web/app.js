@@ -26,12 +26,39 @@ export function loadImage(src) {
   });
 }
 
-// Text with bare URLs turned into links; keeps line breaks (CSS .text).
-export function richText(text, cls) {
-  const p = el("div", { class: cls || "text" });
-  const parts = String(text || "").split(/(https?:\/\/[^\s<>"]+)/g);
-  parts.forEach((part, i) => p.append(i % 2 ? el("a", { href: part, target: "_blank", rel: "noopener", text: part }) : part));
+// Text with the inline Markdown agents write (**bold**, *italic*, `code`, [text](url)) and bare URLs turned into
+// links; keeps line breaks (CSS .text). James (2026-12-05, q000900): descriptions showed **What users see** with the
+// asterisks. Built from DOM nodes, never innerHTML, so question text cannot inject markup.
+export function richText(text, cls, tag) {
+  const p = el(tag || "div", { class: cls || "text" });
+  appendInline(p, String(text || ""));
   return p;
+}
+
+const INLINE = new RegExp([
+  "(`[^`\\n]+`)",                                     // 1 code
+  "(\\*\\*(?=\\S)[^\\n]+?(?<=\\S)\\*\\*)",            // 2 bold
+  "(\\*(?=[^\\s*])[^*\\n]+?(?<=[^\\s*])\\*)",          // 3 italic
+  "(\\[([^\\]\\n]+)\\]\\((https?:\\/\\/[^\\s)]+)\\))",  // 4 link: 5 text, 6 url
+  "(https?:\\/\\/[^\\s<>\"]*[^\\s<>\".,;:!?)'])",      // 7 bare URL, without trailing punctuation
+].join("|"), "g");
+
+function appendInline(parent, s) {
+  let last = 0;
+  for (const m of s.matchAll(INLINE)) {
+    if (m.index > last) parent.append(s.slice(last, m.index));
+    const t = m[0];
+    if (m[1]) parent.append(el("code", { text: t.slice(1, -1) }));
+    else if (m[2] || m[3]) {
+      const n = m[2] ? 2 : 1;
+      const node = el(m[2] ? "b" : "em");
+      appendInline(node, t.slice(n, -n));
+      parent.append(node);
+    } else if (m[4]) parent.append(el("a", { href: m[6], target: "_blank", rel: "noopener", text: m[5] }));
+    else parent.append(el("a", { href: t, target: "_blank", rel: "noopener", text: t }));
+    last = m.index + t.length;
+  }
+  if (last < s.length) parent.append(s.slice(last));
 }
 
 async function api(path, body) {

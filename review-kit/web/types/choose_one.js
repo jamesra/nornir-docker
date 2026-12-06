@@ -19,7 +19,7 @@ export function view(q, ctx) {
   const chosen = ctx.latest && ctx.latest.answer;
   const buttons = q.payload.options.map(o => el("button", {
     type: "button", "data-choice": o.value, class: chosen === o.value ? "chosen" : null, onclick: () => ctx.answer(o.value),
-  }, el("b", { text: o.label }), o.detail ? el("small", { text: o.detail }) : null,
+  }, el("b", { text: o.label }), o.detail ? ctx.richText(o.detail, "text", "small") : null,
   o.image ? el("img", { src: ctx.imageUrl(o.image), alt: o.label, loading: "lazy" }) : null));
   buttons.push(el("button", { type: "button", "data-choice": "other", class: chosen === "other" ? "chosen" : null,
     onclick: () => ctx.answer("other") }, el("b", { text: "Other…" }), el("small", { text: "Answer in your own words in the note" })));
