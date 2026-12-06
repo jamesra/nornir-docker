@@ -5,8 +5,8 @@
 .DESCRIPTION
   Creates a unique workspace under <ROOT>/Work/nornir-build-<version>-<stamp>, enables
   in-container CIFS/NFS from shared Run\nornir-net-mounts (CAP_SYS_ADMIN), adds CAP_SYS_PTRACE so
-  py-spy can profile running builds, picks nornir:cupy
-  vs nornir:prod via GPU probe when -Image is omitted, and starts an interactive container.
+  py-spy can profile running builds, picks nornir:cupy vs nornir:prod (by -Gpu/-NoGpu, then
+  NORNIR_DOCKER_GPU, then a GPU probe) when -Image is omitted, and starts an interactive container.
   This is not the programmer Dev Container (run-cursor-dev) or the AI worker (start-cursor-worker).
 
 .PARAMETER Image
@@ -31,10 +31,11 @@
   Machine-local Docker root. Default: NORNIR_DOCKER_USER_ROOT, else D:\Docker (Windows) or /srv/docker (Linux).
 
 .PARAMETER Gpu
-  Force --gpus all.
+  Force --gpus all. Without -Gpu or -NoGpu, NORNIR_DOCKER_GPU=1 or 0 (process env, e.g. from
+  nornir-build.run.env through stack.ps1) decides; the GPU probe runs only when it is unset.
 
 .PARAMETER NoGpu
-  Never pass --gpus all (even if probe succeeds).
+  Never pass --gpus all (even if probe succeeds or NORNIR_DOCKER_GPU=1).
 
 .PARAMETER SkipNetMounts
   Do not enable path-B CIFS (not recommended for production appliance).
@@ -153,8 +154,10 @@ else {
     $null = New-Item -ItemType Directory -Force -Path $sessionDir
 }
 
-# Image selection
+# Image selection. -NoGpu / -Gpu win; then an explicit NORNIR_DOCKER_GPU (1 or 0, e.g. from
+# <stack>.run.env through stack.ps1); the GPU probe runs only when the variable is unset.
 $useGpu = $false
+$gpuSetting = "$env:NORNIR_DOCKER_GPU".Trim()
 if ($NoGpu) {
     $useGpu = $false
     Remove-Item Env:NORNIR_DOCKER_GPU -ErrorAction SilentlyContinue
@@ -162,6 +165,17 @@ if ($NoGpu) {
 elseif ($Gpu) {
     $useGpu = $true
     $env:NORNIR_DOCKER_GPU = '1'
+}
+elseif ($gpuSetting -eq '1') {
+    $useGpu = $true
+    Write-Host 'GPU: NORNIR_DOCKER_GPU=1 (probe skipped)'
+}
+elseif ($gpuSetting -eq '0') {
+    $useGpu = $false
+    Write-Host 'GPU: NORNIR_DOCKER_GPU=0 (probe skipped)'
+}
+elseif ($gpuSetting) {
+    Write-Error "NORNIR_DOCKER_GPU must be 1 (GPU), 0 (CPU) or unset (probe); got '$gpuSetting'."
 }
 else {
     & (Join-Path $PSScriptRoot 'Test-NornirGpu.ps1') -Quiet | Out-Null
@@ -199,7 +213,9 @@ if (-not $SkipNetMounts) {
         if ($requireMounts) {
             Write-Error @"
 Missing shared CIFS layout: $tsvPath
-Run nornir-docker/deploy/Initialize-DockerHost.ps1 -Role compute, then edit nas-mounts.tsv and secrets/net-creds/*.cred.
+Run connectomes-deploy's Initialize-DockerHost.ps1 -Role compute (not nornir-docker/deploy/), then list the
+shares in nas-mounts.tsv and the logins in secrets/net-creds/*.cred:
+https://connectomes.pitt.edu/how-to/run-the-build-appliance.html#appliance-nas-shares
 Or pass -SkipNetMounts (not recommended for the production appliance).
 "@
         }
@@ -298,7 +314,7 @@ if ($env:NORNIR_MQTT_ENABLE) {
 [void]$runArgs.Add('-w')
 [void]$runArgs.Add('/workspace')
 
-# Path-B net mounts (appliance: shared nornir-net-mounts only — not programmer testdata/volumes)
+# Path-B net mounts (appliance: shared nornir-net-mounts only - not programmer testdata/volumes)
 if (-not $SkipNetMounts) {
     $netEnvOnly = @(Join-Path $netMountsRoot '.run.nornir-net-mounts.env')
     $resolved = Get-NornirNetMountsHostPaths -EnvPaths $netEnvOnly -DockerUserRoot $DockerUserRoot
