@@ -69,7 +69,7 @@ tmux new-session -d -s "$RID" \
   to the next item; otherwise it "finishes" the whole queue in seconds.
 - Under `-debug` (all TEM scripts) a fatal traceback goes to stderr only, hence the `tee`.
 - Scripts on PATH: `TEMImport`, `TEMBuild`, `TEMBuild-import`, `TEMAlign`. Their stage lists are in
-  `/srv/src/nornir/nornir-buildmanager/scripts/*.sh`; `docs/guides/tem_scripts.rst` explains them.
+  `/srv/src/nornir/nornir-buildmanager/scripts/*.sh`; [Run the TEM scripts](https://connectomes.pitt.edu/how-to/run-the-tem-scripts.html) explains them (flag tables: `docs/guides/tem_scripts.rst` in the nornir umbrella).
 - Custom stage list:
   `python -Xfrozen_modules=off -m nornir_buildmanager -debug -computational_library cupy <vol> <Stage> ... --then <Stage> ...`
 - Restrict sections with `-Sections 1,3,5-7`; it must be repeated in every segment.
