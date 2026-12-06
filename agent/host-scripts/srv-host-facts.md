@@ -64,7 +64,7 @@ on it.
 Skills: `nornir-volume-status` (read-only; run it first), `nornir-volume-backup`,
 `nornir-volume-rollback`, `nornir-build-run`.
 - **StosBrute speed:** JIT fixed in f60ed38f (33 s → 19 s per pair). 1e38e5e adds GPU worker processes:
-  `-GpuWorkers 0` (default) = auto, one per core capped at ~1.5 GB GPU each (~14 here); `1` = old serial.
+  `-GpuWorkers 0` (default) = auto, one per core capped at ~4.5 GB GPU each (`GPU_WORKER_DEVICE_BYTES` in `stos_brute_pairs.py`: a measured 2.92 GB pool for a masked ds64 RC1 pair, plus context and headroom; the earlier 1.5 GB phase-correlation figure ran out of memory); `1` = old serial.
   Tested ~6-8x faster, byte-identical results across N.
   To profile a live build: `pip install --target /tmp/pyspy py-spy` in the container, then
   `/tmp/pyspy/bin/py-spy dump|record --pid <pid>`. The launcher adds CAP_SYS_PTRACE (nornir-docker 3e9e147).
