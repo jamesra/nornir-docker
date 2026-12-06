@@ -96,6 +96,9 @@ services:
       NORNIR_MQTT_HOST: ${NORNIR_MQTT_HOST:-host.docker.internal}
       NORNIR_MQTT_PORT: ${NORNIR_MQTT_PORT:-1883}
       NORNIR_MQTT_ENABLE: ${NORNIR_MQTT_ENABLE:-1}
+      # The review site's client (agent-hub review-kit): installed here, on the test-output bind mount, so it survives
+      # a container recreate. Install: nornir skill review-service-questions ("Scripts").
+      REVIEW_CLIENT: /tmp/nornir-test-output/review-kit-client
     volumes:
       - type: bind
         source: ${NORNIR_WORKSPACE_HOST:-..}
