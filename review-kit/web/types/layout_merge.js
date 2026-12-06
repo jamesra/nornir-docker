@@ -1,7 +1,7 @@
-import { lookBar } from "../look.js";
+import { lookBar, windowedImage, windowSinks } from "../look.js";
 import { undoStack } from "../undo.js";
 import { fullscreenToggle } from "../fullscreen.js";
-import { MAGENTA, GREEN, tintUrl } from "../tint.js";
+import { TINT_A, TINT_B, TINT_NAME } from "../tint.js";
 import { zoomStage } from "../stage.js";
 import { frameColours, paintFrame, drawFrameLabel } from "../frames.js";
 import { arrowKeys, dragMove, holdButton, keyButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
@@ -103,14 +103,14 @@ export async function view(q, ctx) {
   if (focusBox) world.append(focusBox);
   stage.append(world);
   const readout = el("span", { class: "readout" });
+  let look = null;   // the display window bar (made with the placement box below)
 
-  async function paint() {
-    const want = colour;
+  // The pieces show grey; with the colour overlay on, each piece's display window filter tints it after windowing
+  // (look.js), green when selected and magenta otherwise, so a window never shifts the tint.
+  function paint() {
     const sel = selSet();
-    const srcs = await Promise.all(pieces.map(pc => (colour ? tintUrl(pc.cur, sel.has(pc.label) ? GREEN : MAGENTA) : Promise.resolve(pc.cur.src))));
-    if (want !== colour) return;
-    pieces.forEach((pc, i) => {
-      pc.el.src = srcs[i];
+    pieces.forEach(pc => {
+      if (pc.el.getAttribute("src") !== pc.cur.src) pc.el.src = pc.cur.src;
       pc.el.style.mixBlendMode = colour ? "screen" : "";
       pc.el.classList.toggle("sel", sel.has(pc.label));
       const g = groupOf.get(pc.label);
@@ -120,6 +120,7 @@ export async function view(q, ctx) {
       pc.el.style.zIndex = sel.has(pc.label) && !pc.fixed ? "2" : "1";
     });
     pieceButtons.forEach(b => b.classList.toggle("toggled", sel.has(b.dataset.piece)));
+    if (look) look.refresh();   // the tints, and the selected pieces' window rows stay in view while folded
   }
   const dpr = () => window.devicePixelRatio || 1;
   const markEls = [];
@@ -349,7 +350,7 @@ export async function view(q, ctx) {
     } });
   keyButton("g", groupBtn, zs.signal);
   const colourBtn = el("button", { type: "button", class: "toggled", text: "Colour overlay",
-    title: "Selected piece green, the others magenta: matching detail turns grey, offsets show coloured fringes" });
+    title: `Selected piece ${TINT_NAME[TINT_B]}, the others ${TINT_NAME[TINT_A]}: matching detail turns grey, offsets show coloured fringes` });
   colourBtn.addEventListener("click", () => { colour = !colour; colourBtn.classList.toggle("toggled", colour); paint(); });
   const removeBtn = el("button", { type: "button", class: "danger", text: "Remove selected",
     title: "Leave the selected piece's tiles out of the mosaic (damaged or unplaceable); press again to keep it",
@@ -376,9 +377,15 @@ export async function view(q, ctx) {
   const resetBtn = el("button", { type: "button", text: "Reset", onclick: () => { undo.push(); base().forEach((o, k) => pos.set(k, o)); layout(); } });
   const chosen = ctx.latest && ctx.latest.answer;
   const fullBtn = el("button", { type: "button", text: "Full screen" });
+  // One display window per piece (Docs RC review, finding 10): each piece's Auto window comes from its own image and
+  // a row moves only its piece; with more than two pieces the rows fold, and the selected pieces' rows stay in view.
+  look = lookBar(el, () => {
+    const sel = selSet();
+    return pieces.map(pc => [pc.label, pc.el, [pc.img], { pinned: sel.has(pc.label), tint: colour ? (sel.has(pc.label) ? TINT_B : TINT_A) : null }]);
+  });
   const box = el("div", { class: "placement" },
-    el("h3", { text: "Move the fragments until the tissue lines up (selected green, others magenta)" }), stage,
-    el("div", { class: "bar" }, readout), lookBar(el, () => pieces.map(pc => ["", pc.el, pieces.map(x => x.img)])),
+    el("h3", { text: `Move the fragments until the tissue lines up (selected ${TINT_NAME[TINT_B]}, others ${TINT_NAME[TINT_A]})` }), stage,
+    el("div", { class: "bar" }, readout), look,
     el("div", { class: "bar pieces" }, el("span", { class: "muted", text: "Piece:" }), pieceButtons),
     el("div", { class: "bar" }, markBtn, clearMarksBtn, markCount),
     el("div", { class: "bar" }, colourBtn, multiBtn, groupBtn, hide, removeBtn,
@@ -405,7 +412,8 @@ export async function view(q, ctx) {
 }
 
 // ---- versions: flicker the whole layout between versions, or one view per version -------------------------------
-function drawLayout(canvas, pieces, offsets, reg, label, maxPx, focus, style) {
+// win.get(piece label): its display window (look.js windowSinks); each piece is windowed on its own as it is drawn.
+function drawLayout(canvas, pieces, offsets, reg, label, maxPx, focus, style, win) {
   const k = (maxPx || 1000) / Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
   canvas.width = Math.round((reg.x1 - reg.x0) * k);
   canvas.height = Math.round((reg.y1 - reg.y0) * k);
@@ -413,7 +421,7 @@ function drawLayout(canvas, pieces, offsets, reg, label, maxPx, focus, style) {
   g.fillStyle = "#000"; g.fillRect(0, 0, canvas.width, canvas.height);
   for (const pc of pieces) {
     const [py, px] = offsets(pc);
-    g.drawImage(pc.img, (px - reg.x0) * k, (py - reg.y0) * k, pc.w * k, pc.h * k);
+    g.drawImage(windowedImage(pc.img, win && win.get(pc.label)) || pc.img, (px - reg.x0) * k, (py - reg.y0) * k, pc.w * k, pc.h * k);
   }
   if (focus) {
     g.lineWidth = 3; g.strokeStyle = "#ffeb3b";
@@ -433,22 +441,28 @@ function versionsView(q, ctx, pieces, versions, reg, withMarks, colours) {  // w
   let show = "flicker", i = 0, timer = null, period = 1500;
   const at = v => pc => (v.offsets[pc.label] || pc.start);
   const holder = el("div");
+  // One display window per piece, applied to its image before it is drawn (a CSS filter on the canvas gave every
+  // piece one window).
+  let redrawFlicker = null;
+  const win = windowSinks(() => (show === "flicker" && redrawFlicker ? redrawFlicker() : build()));
   function build() {
     clearInterval(timer); timer = null;
+    redrawFlicker = null;
     if (show === "flicker") {
       const cv = el("canvas", { class: "view" }), wrap = el("div", { class: "frame-view" }, cv);
       const draw = () => {
         const v = versions[i];
-        drawLayout(cv, pieces, at(v), reg, v.label, canvasPx(holder), focus, colours.get(v.label));
+        drawLayout(cv, pieces, at(v), reg, v.label, canvasPx(holder), focus, colours.get(v.label), win);
         paintFrame(wrap, colours.get(v.label)); wrap.dataset.frame = v.label;
       };
       draw();
+      redrawFlicker = draw;   // a window change redraws the shown version in place; the flicker keeps its beat
       if (versions.length > 1) timer = setInterval(() => { i = (i + 1) % versions.length; draw(); }, period);
       holder.replaceChildren(wrap);
     } else {
       holder.replaceChildren(el("div", { class: "pairs" }, versions.map(v => {
         const cv = el("canvas", { class: "view" });
-        drawLayout(cv, pieces, at(v), reg, v.label, canvasPx(holder, versions.length), focus, colours.get(v.label));
+        drawLayout(cv, pieces, at(v), reg, v.label, canvasPx(holder, versions.length), focus, colours.get(v.label), win);
         return paintFrame(el("figure", { class: "frame-view", "data-frame": v.label }, cv, el("figcaption", { text: v.label })), colours.get(v.label));
       })));
     }
@@ -465,7 +479,7 @@ function versionsView(q, ctx, pieces, versions, reg, withMarks, colours) {  // w
     text: `${v.label} is right`, onclick: () => ctx.answer("version", withMarks({ label: v.label })),
   }), colours.get(v.label)));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
-    el("div", { class: "bar" }, showButtons, el("label", {}, "Frame time", speed)), lookBar(el, () => [["", holder, pieces.map(x => x.img)]]), holder, el("div", { class: "bar" }, pick));
+    el("div", { class: "bar" }, showButtons, el("label", {}, "Frame time", speed)), lookBar(el, () => pieces.map(pc => [pc.label, win.sink(pc.label), [pc.img]])), holder, el("div", { class: "bar" }, pick));
   build();
   return box;
 }

@@ -382,6 +382,15 @@ def test_http_flow_and_link_check(server):
     assert call(base + "/api/overview")[0] == 200
 
 
+def test_colour_blind_mode_is_served(server):
+    """James, 2026-12-05: a colour-blind mode; the header has its checkbox and the palette module is served."""
+    base, _ = server
+    code, page = call(base + "/")
+    assert code == 200 and b'id="cbmode"' in page
+    code, js = call(base + "/static/palette.js")
+    assert code == 200 and b"#0072B2" in js and b"#E69F00" in js and b"export const COLOURS" in js
+
+
 def test_batch_projects_as_list_or_dict_and_clear_400s(server):
     base, _ = server
     body = {"volumes": [{"name": "RC2", "title": "RC2", "description": "d"}],

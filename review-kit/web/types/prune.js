@@ -4,6 +4,12 @@
 // toggle them by hand on top of that base, and the hand toggles survive preset and slider changes until cleared.
 // The answer "kept" carries the final kept ids, the threshold (null after a preset without one), the preset and the
 // ids whose state differs from the base (toggled).
+// Display window (Docs RC review, finding 11): the look bar the other types have, one window for the section (its
+// layout image, or all its tile images), applied to the images as they are drawn so the kept/pruned marks keep their
+// colours. Kept and pruned differ by more than colour (finding: colour-blind mode): pruned tiles are shaded with a
+// dashed outline, kept ones solid; colours come from palette.js.
+import { lookBar, windowedImage, windowSinks } from "../look.js";
+import { COLOURS } from "../palette.js";
 
 export async function view(q, ctx) {
   const { el } = ctx;
@@ -24,7 +30,13 @@ export async function view(q, ctx) {
   // Images: one layout image, or each tile's own image drawn into its box (drawn as they arrive).
   const layout = p.layout ? { ...p.layout, origin: p.layout.origin || [0, 0], img: await ctx.loadImage(ctx.imageUrl(p.layout.image)) } : null;
   const tileImgs = new Map();
-  if (!layout) for (const t of tiles) if (t.image) ctx.loadImage(ctx.imageUrl(t.image)).then(img => { tileImgs.set(t.id, img); scheduleDraw(); }, () => {});
+  const looks = windowSinks(() => scheduleDraw());
+  const shown = img => windowedImage(img, looks.get("")) || img;
+  let look = null, relook = 0;   // the look bar; tiles arriving re-measure its Auto window, at most every 300 ms
+  if (!layout) for (const t of tiles) if (t.image) ctx.loadImage(ctx.imageUrl(t.image)).then(img => {
+    tileImgs.set(t.id, img); scheduleDraw();
+    if (look && !relook) relook = setTimeout(() => { relook = 0; look.refresh(); }, 300);
+  }, () => {});
 
   const x0 = Math.min(...tiles.map(t => t.x)), y0 = Math.min(...tiles.map(t => t.y));
   const x1 = Math.max(...tiles.map(t => t.x + t.w)), y1 = Math.max(...tiles.map(t => t.y + t.h));
@@ -43,18 +55,20 @@ export async function view(q, ctx) {
     g.fillStyle = "#000"; g.fillRect(0, 0, cv.width, cv.height);
     if (layout) {
       g.imageSmoothingEnabled = k * layout.ds < 2;
-      g.drawImage(layout.img, sx(layout.origin[1]), sy(layout.origin[0]), layout.img.naturalWidth * layout.ds * k, layout.img.naturalHeight * layout.ds * k);
+      g.drawImage(shown(layout.img), sx(layout.origin[1]), sy(layout.origin[0]), layout.img.naturalWidth * layout.ds * k, layout.img.naturalHeight * layout.ds * k);
     } else {
-      for (const t of tiles) { const img = tileImgs.get(t.id); if (img) g.drawImage(img, sx(t.x), sy(t.y), t.w * k, t.h * k); }
+      for (const t of tiles) { const img = tileImgs.get(t.id); if (img) g.drawImage(shown(img), sx(t.x), sy(t.y), t.w * k, t.h * k); }
     }
     const big = Math.min(...tiles.map(t => Math.min(t.w, t.h))) * k > 60 * dpr;
     g.lineWidth = Math.max(1, dpr);
     for (const t of tiles) {
       const kept = isKept(t.id), X = sx(t.x), Y = sy(t.y), W = t.w * k, H = t.h * k;
-      if (!kept) { g.fillStyle = "rgba(200,0,0,.55)"; g.fillRect(X, Y, W, H); }
-      g.strokeStyle = overrides.has(t.id) ? "#ffeb3b" : kept ? "rgba(120,220,120,.7)" : "rgba(255,80,80,.9)";
+      if (!kept) { g.fillStyle = COLOURS.prunedFill; g.fillRect(X, Y, W, H); }
+      g.strokeStyle = overrides.has(t.id) ? "#ffeb3b" : kept ? COLOURS.kept : COLOURS.pruned;
       g.lineWidth = (overrides.has(t.id) ? 3 : 1) * dpr;
+      g.setLineDash(kept ? [] : [6 * dpr, 4 * dpr]);   // pruned: dashed, so it reads without colour
       g.strokeRect(X, Y, W, H);
+      g.setLineDash([]);
       if (big) {
         g.font = `${12 * dpr}px system-ui, sans-serif`; g.fillStyle = "#fff";
         g.fillText(t.id + (typeof t.score === "number" ? ` · ${fmt(t.score)}` : ""), X + 4 * dpr, Y + 14 * dpr);
@@ -125,8 +139,8 @@ export async function view(q, ctx) {
     g.clearRect(0, 0, hist.width, hist.height);
     counts.forEach(([kc, pc], i) => {
       const hk = kc / top * (hist.height - 4), hp = pc / top * (hist.height - 4);
-      g.fillStyle = "rgba(200,0,0,.8)"; g.fillRect(i * bw + 1, hist.height - hp, bw - 2, hp);
-      g.fillStyle = "rgba(90,180,90,.9)"; g.fillRect(i * bw + 1, hist.height - hp - hk, bw - 2, hk);
+      g.fillStyle = COLOURS.prunedBar; g.fillRect(i * bw + 1, hist.height - hp, bw - 2, hp);
+      g.fillStyle = COLOURS.keptBar; g.fillRect(i * bw + 1, hist.height - hp - hk, bw - 2, hk);
     });
     if (threshold !== null) {
       const x = (threshold - sMin) / span * hist.width;
@@ -189,6 +203,13 @@ export async function view(q, ctx) {
     if (threshold !== null) slider.value = String(threshold);
   }
 
+  // what the marks mean, in words as well as colours
+  const swatch = c => el("span", { class: "swatch", style: `background:${c}` });
+  const key = el("div", { class: "meta colour-key" },
+    swatch(COLOURS.keptBar), ` kept (${COLOURS.keptName}): solid outline${scored.length ? ", upper bars" : ""} · `,
+    swatch(COLOURS.prunedBar), ` pruned (${COLOURS.prunedName}): shaded, dashed outline${scored.length ? ", lower bars" : ""} · `,
+    swatch("#ffeb3b"), " thick yellow: toggled by hand");
+  look = lookBar(el, () => [["", looks.sink(""), layout ? [layout.img] : [...tileImgs.values()]]]);
   const out = el("div", {},
     presetButtons.length ? el("div", { class: "options" }, presetButtons) : null,
     scored.length ? el("div", {}, hist, slider, el("div", { class: "bar" }, thLabel)) : null,
@@ -198,6 +219,7 @@ export async function view(q, ctx) {
       el("button", { type: "button", text: "Zoom −", onclick: () => { const r = cv.getBoundingClientRect(); zoomAt(1 / 1.5, r.left + r.width / 2, r.top + r.height / 2); } }),
       el("button", { type: "button", text: "Fit", onclick: () => { v.s = 0; v.cx = (x0 + x1) / 2; v.cy = (y0 + y1) / 2; draw(); } }),
       clearBtn, count, hover),
+    key, look,
     el("div", { class: "options" }, save, unsure));
   requestAnimationFrame(update);
   window.addEventListener("resize", () => { draw(); drawHist(); });

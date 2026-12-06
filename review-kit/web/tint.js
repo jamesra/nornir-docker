@@ -1,9 +1,14 @@
 // Colour overlay (James, 2026-12-01): A (or the other pieces) magenta, B (or the selected piece) green, added
-// together. Where they match the overlap is grey; any offset shows as magenta and green fringes.
-export const MAGENTA = "#ff00ff", GREEN = "#00ff00";
+// together. Where they match the overlap is grey; any offset shows as magenta and green fringes. The colours come from
+// palette.js (blue and orange in the colour-blind mode).
+import { COLOURS } from "./palette.js";
+export const TINT_A = COLOURS.tintA, TINT_B = COLOURS.tintB;
 // What the text calls them (James, 2026-12-03, q000632: the prompt said blue and orange while he saw magenta and
 // green). image_overlap's heading and colour key use these; build_questions.py's default prompt names the tints too.
-export const TINT_NAME = { [MAGENTA]: "magenta", [GREEN]: "green" };
+export const TINT_NAME = { [TINT_A]: COLOURS.tintAName, [TINT_B]: COLOURS.tintBName };
+// A layer by its role and its colour, "A (magenta)" / "B (green)" (Docs RC review, finding 14: people call magenta
+// "purple"; the role letter reads the same whatever the colour is called). Answer values and data keep "a" / "b".
+export const roleLabel = side => (side === "a" ? `A (${COLOURS.tintAName})` : `B (${COLOURS.tintBName})`);
 // The outlines of A and B (app.css .world img.a / img.b), shown when the colour overlay is off.
 export const FRAME_A = { colour: "#4aa3ff", name: "blue" }, FRAME_B = { colour: "#ffb000", name: "orange" };
 const cache = new Map();
@@ -25,15 +30,4 @@ export function tintCanvas(img, colour) {
   }
   return cache.get(key);
 }
-
-// Promise of an object URL of the tinted image (for <img>), made once per image and colour.
-export function tintUrl(img, colour) {
-  const t = tintCanvas(img, colour);
-  // A linked image from another host taints the canvas (no read-back): show it untinted then.
-  if (!t.url) {
-    t.url = new Promise(resolve => {
-      try { t.canvas.toBlob(b => resolve(b ? URL.createObjectURL(b) : img.src), "image/png"); } catch { resolve(img.src); }
-    });
-  }
-  return t.url;
-}
+// The placement views (<img> elements) tint in their display window's filter instead (look.js lookBar opts.tint).

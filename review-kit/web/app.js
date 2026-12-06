@@ -1,6 +1,8 @@
 // Nornir review site: lists by volume / project / section, one question per page, and the "next" queue.
 // Question types plug in as modules in /static/types/<type>.js exporting view(q, ctx) and optionally card(q, ctx);
 // a type without a module is drawn by genericView below. The ctx API is documented in review-kit/README.md.
+import { colourBlind, setColourBlind } from "./palette.js";
+import { roleLabel } from "./tint.js";
 
 export function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -183,10 +185,18 @@ function subjectLine(q) {
   const bits = [q.id, (TYPES[q.type] || {}).title || q.type];
   if (q.dispatcher_item != null) bits.push(`#${q.dispatcher_item}`);
   bits.push(s.volume + (s.sections && s.sections.length ? " " + s.sections.join("–") : ""));
-  if (s.transform) bits.push(`${s.transform.kind} ${s.transform.name}`);
   if (s.items && s.items.length) bits.push(s.items.join(", "));
   if (q.owner) bits.push("for " + q.owner);
   return bits.join(" · ");
+}
+
+// Which file the answer changes (Docs RC review, finding 16): subject.transform's name and kind beside the prompt,
+// e.g. "Changes: Grid.mosaic (mosaic)". Only what the question carries; nothing when it has no transform.
+function changesLine(q) {
+  const t = (q.subject || {}).transform;
+  if (!t || !t.name) return null;
+  return el("div", { class: "meta changes", title: "The transform file this question is about (subject.transform)" },
+    "Changes: ", el("b", { text: t.name }), t.kind ? ` (${t.kind})` : "");
 }
 
 function describeAnswer(a) {
@@ -197,7 +207,7 @@ function describeAnswer(a) {
     const t = a.data.transform;
     text += ` (dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${(+t.rotate).toFixed(2)}°` : ""})`;
   }
-  if (a.data && a.data.frames) text += ` (${a.data.frames.map(f => (f === "a" ? "magenta" : "green")).join(" and ")})`;
+  if (a.data && a.data.frames) text += ` (${a.data.frames.map(roleLabel).join(" and ")})`;
   if (a.data && a.data.stos) text += ` (.stos from ${a.data.via === "drop" ? "a dropped file" : "Pyre"})`;
   if (a.data && a.data.point) text += ` at y ${Math.round(a.data.point[0])}, x ${Math.round(a.data.point[1])} in ${a.data.frame}`;
   // what went with it, so he sees that the marks, removals and groups were saved
@@ -211,7 +221,7 @@ async function summary(q) {
   const mod = await typeModule(q.type);
   const c = el("a", { class: "card" + (q.held ? " held" : "") + (q.status === "answered" ? " answered" : ""), href: `/q/${q.id}` },
     el("div", { class: "meta", text: subjectLine(q) }),
-    el("h2", { text: q.prompt }));
+    el("h2", { text: q.prompt }), changesLine(q));
   if (mod && mod.card) c.append(mod.card(q, ctxFor(q, null)));
   else c.append(el("div", { class: "muted", text: (q.description || "").split("\n")[0].slice(0, 240) }));
   if (q.held) c.append(el("div", { class: "meta", text: "held: " + q.blocked_by.text }));
@@ -340,6 +350,7 @@ async function questionPage(q, opts) {
   card.append(...[
     el("div", { class: "meta q-about", text: subjectLine(q) }),
     el("h1", { text: q.prompt }),
+    changesLine(q),
     richText(q.description, "text q-about q-desc"),
     el("details", { class: "q-about" }, el("summary", { text: `How to answer: ${t.title}` }), richText(t.description || "")),
     q.pyre ? pyreBox(q, { status }) : null, view, noteBox, status].filter(Boolean));
@@ -608,4 +619,9 @@ async function route() {
 }
 
 showLastLink();
+const cbBox = document.getElementById("cbmode");
+if (cbBox) {
+  cbBox.checked = colourBlind;
+  cbBox.addEventListener("change", () => setColourBlind(cbBox.checked));
+}
 route().catch(e => main.replaceChildren(el("p", { class: "err", text: "Could not load: " + e.message })));

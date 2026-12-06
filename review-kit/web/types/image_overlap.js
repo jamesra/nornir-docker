@@ -1,7 +1,7 @@
-import { lookBar } from "../look.js";
+import { lookBar, windowedImage, windowSinks } from "../look.js";
 import { undoStack } from "../undo.js";
 import { fullscreenToggle } from "../fullscreen.js";
-import { MAGENTA, GREEN, TINT_NAME, FRAME_A, FRAME_B, tintCanvas, tintUrl } from "../tint.js";
+import { TINT_A, TINT_B, TINT_NAME, FRAME_A, FRAME_B, roleLabel, tintCanvas } from "../tint.js";
 import { zoomStage } from "../stage.js";
 import { frameColours, paintFrame, drawFrameLabel } from "../frames.js";
 import { arrowKeys, dragMove, holdButton, nudgePad as makeNudgePad, nudgeStep } from "../controls.js";
@@ -68,13 +68,13 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   const imA = el("img", { class: "a", src: imgA.src, alt: "A", draggable: "false" });
   const imB = el("img", { class: "b", src: imgB.src, alt: "B", draggable: "false", tabindex: "0" });
   const cur = { a: imgA, b: imgB };  // the images shown (the hires copies once loaded)
-  let colour = true;
-  async function applySrc() {
-    const want = colour;
-    const [sa, sb] = colour ? await Promise.all([tintUrl(cur.a, MAGENTA), tintUrl(cur.b, GREEN)]) : [cur.a.src, cur.b.src];
-    if (want !== colour) return;  // toggled again meanwhile
-    imA.src = sa; imB.src = sb;
+  let colour = true, look = null;
+  // The images show grey; with the colour overlay on, their display window filters tint them after windowing
+  // (look.js), so a window never shifts the tint.
+  function applySrc() {
+    imA.src = cur.a.src; imB.src = cur.b.src;
     imB.style.mixBlendMode = colour ? "screen" : "";
+    if (look) look.refresh();
   }
   world.append(imA, imB);
   stage.append(world);
@@ -121,8 +121,8 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
     st => { off = st.off.slice(); rot = st.rot; scl = st.scl; marks.length = 0; st.marks.forEach(m => marks.push(m.slice())); layout(); },
     () => !!box && box.isConnected);
   // Removal is not undone downstream ("not asked again"): one confirm.
-  const removeWhat = frames => frames.length === 2 ? (tileCount(q, "b") > 1 ? "the magenta tile and these green tiles" : "both tiles")
-    : frames[0] === "a" ? "this magenta tile" : tileCount(q, "b") > 1 ? "these green tiles" : "this green tile";
+  const removeWhat = frames => frames.length === 2 ? (tileCount(q, "b") > 1 ? `the ${roleLabel("a")} tile and these ${roleLabel("b")} tiles` : "both tiles")
+    : frames[0] === "a" ? `this ${roleLabel("a")} tile` : tileCount(q, "b") > 1 ? `these ${roleLabel("b")} tiles` : `this ${roleLabel("b")} tile`;
   const confirmRemove = frames => window.confirm(`Leave ${removeWhat(frames)} out of the mosaic for good?`);
   const withMarks = data => (marks.length ? { ...(data || {}), marks: marks.map(m => m.slice()) } : data);
 
@@ -211,7 +211,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   opacity.addEventListener("input", () => { imB.style.opacity = opacity.value; });
   imB.style.opacity = "1";
   const colourBtn = el("button", { type: "button", class: "toggled", text: "Colour overlay",
-    title: "A magenta, B green: matching detail turns grey, offsets show coloured fringes" });
+    title: `${roleLabel("a")}, ${roleLabel("b")}: matching detail turns grey, offsets show coloured fringes` });
   colourBtn.addEventListener("click", () => {
     colour = !colour;
     colourBtn.classList.toggle("toggled", colour);
@@ -225,7 +225,7 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   function showKey() {
     const chip = (c, text) => [el("span", { class: "swatch", style: `background:${c}` }), text];
     key.replaceChildren(...(colour
-      ? [...chip(MAGENTA, ` A ${TINT_NAME[MAGENTA]}  `), ...chip(GREEN, ` B ${TINT_NAME[GREEN]}`)]
+      ? [...chip(TINT_A, ` ${roleLabel("a")}  `), ...chip(TINT_B, ` ${roleLabel("b")}`)]
       : [...chip(FRAME_A.colour, ` A ${FRAME_A.name} frame  `), ...chip(FRAME_B.colour, ` B ${FRAME_B.name} frame`)]));
   }
   showKey();
@@ -255,9 +255,10 @@ function placementView(q, ctx, imgA, imgB, { ah, aw, bh, bw }, hires, shared) {
   // precision = full-res px per screen px when he saved, so "a few pixels" can be measured in his view.
   const precision = () => +(1 / z).toFixed(2);
   const fullBtn = el("button", { type: "button", text: "Full screen" });
+  look = lookBar(el, () => [["A", imA, [imgA], { tint: colour ? TINT_A : null }], ["B", imB, [imgB], { tint: colour ? TINT_B : null }]]);
   box = el("div", { class: "placement" },
-    el("h3", { text: `Place B (${TINT_NAME[GREEN]}, ${FRAME_B.name} frame) on A (${TINT_NAME[MAGENTA]}, ${FRAME_A.name} frame)` }), stage,
-    el("div", { class: "bar" }, readout, key), rotBar, scaleBar, lookBar(el, () => [["A", imA, [imgA]], ["B", imB, [imgB]]]),
+    el("h3", { text: `Place B (${TINT_NAME[TINT_B]}, ${FRAME_B.name} frame) on A (${TINT_NAME[TINT_A]}, ${FRAME_A.name} frame)` }), stage,
+    el("div", { class: "bar" }, readout, key), rotBar, scaleBar, look,
     el("div", { class: "bar" },
       colourBtn, el("label", {}, "B opacity", opacity), hide,
       ...zs.zoomButtons(el), fullBtn,
@@ -302,10 +303,11 @@ function tileCount(q, side) {
 // A is otherwise the main body the question joins B to.
 function removeOptions(q) {
   const many = tileCount(q, "b") > 1;
-  const opts = [[["b"], many ? "Remove green tiles from the mosaic" : "Remove green tile from the mosaic"]];
+  const [A, B] = [roleLabel("a"), roleLabel("b")];   // "A (magenta)", "B (green)": the role reads whatever the colour is called
+  const opts = [[["b"], many ? `Remove ${B} tiles from the mosaic` : `Remove ${B} tile from the mosaic`]];
   if (tileCount(q, "a") === 1) {
-    opts.push([["a"], "Remove magenta tile from the mosaic"],
-      [["a", "b"], many ? "Remove magenta and green tiles from the mosaic" : "Remove both tiles from the mosaic"]);
+    opts.push([["a"], `Remove ${A} tile from the mosaic`],
+      [["a", "b"], many ? `Remove ${A} and ${B} tiles from the mosaic` : "Remove both tiles from the mosaic"]);
   }
   return opts;
 }
@@ -317,7 +319,7 @@ function removedFrames(latest) {
 
 function notAlignedBar(q, ctx, withMarks) {
   const { el } = ctx;
-  const opts = [[["a"], "Magenta mosaic not aligned"], [["b"], "Green mosaic not aligned"]].filter(([[s]]) => tileCount(q, s) > 1);
+  const opts = [[["a"], `${roleLabel("a")} mosaic not aligned`], [["b"], `${roleLabel("b")} mosaic not aligned`]].filter(([[s]]) => tileCount(q, s) > 1);
   if (!opts.length) return null;
   // Both sides are mosaics: "Neither mosaic is aligned" (James, 2026-12-02).
   if (opts.length === 2) opts.push([["a", "b"], "Neither mosaic is aligned"]);
@@ -347,7 +349,9 @@ function region(versions, { ah, aw, bh, bw }) {
   return { y0, x0, y1, x1 };
 }
 
-function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx, style) {
+// win: {a, b} display windows from the versions view's look bar (null until it applies): each image is windowed on
+// its own before it is drawn, so A and B keep their own windows on the one canvas.
+function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx, style, win) {
   const k = (maxPx || 1000) / Math.max(reg.x1 - reg.x0, reg.y1 - reg.y0);
   canvas.width = Math.round((reg.x1 - reg.x0) * k);
   canvas.height = Math.round((reg.y1 - reg.y0) * k);
@@ -358,7 +362,8 @@ function drawPair(canvas, imgA, imgB, sizes, reg, t, mode, label, maxPx, style) 
   const cx = (dx + sizes.bw / 2 - reg.x0) * k, cy = (dy + sizes.bh / 2 - reg.y0) * k;
   const rb = [-sizes.bw * k / 2, -sizes.bh * k / 2, sizes.bw * k, sizes.bh * k];
   const colour = mode === "colour";
-  const srcA = colour ? tintCanvas(imgA, MAGENTA).canvas : imgA, srcB = colour ? tintCanvas(imgB, GREEN).canvas : imgB;
+  const src = (img, w, tint) => windowedImage(img, w, colour ? tint : null) || (colour ? tintCanvas(img, tint).canvas : img);
+  const srcA = src(imgA, win && win.a, TINT_A), srcB = src(imgB, win && win.b, TINT_B);
   const drawA = () => { g.drawImage(srcA, ...ra); g.lineWidth = 2; g.strokeStyle = "#4aa3ff"; g.strokeRect(...ra); };
   const drawB = alpha => {
     g.save(); g.translate(cx, cy); g.rotate(-(t.rotate || 0) * Math.PI / 180); g.scale(t.scale || 1, t.scale || 1); g.globalAlpha = alpha;
@@ -383,22 +388,29 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
   const colours = frameColours(versions.map(v => v.label));
   let mode = "colour", show = "flicker", i = 0, timer = null, period = 1500;
   const holder = el("div");
+  // A and B each have a display window (as in the placement view), applied to the image before it is drawn; a CSS
+  // filter on the canvas gave both one window, which turned one white when their ranges differ (James, q000170).
+  let redrawFlicker = null;
+  const looks = windowSinks(() => (show === "flicker" && redrawFlicker ? redrawFlicker() : build()));
+  const win = { get a() { return looks.get("A"); }, get b() { return looks.get("B"); } };
   function build() {
     clearInterval(timer); timer = null;
+    redrawFlicker = null;
     if (show === "flicker") {
       const cv = el("canvas", { class: "view" }), wrap = el("div", { class: "frame-view" }, cv);
       const draw = () => {
         const v = versions[i];
-        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder), colours.get(v.label));
+        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder), colours.get(v.label), win);
         paintFrame(wrap, colours.get(v.label)); wrap.dataset.frame = v.label;
       };
       draw();
+      redrawFlicker = draw;   // a window change redraws the shown version in place; the flicker keeps its beat
       if (versions.length > 1) timer = setInterval(() => { i = (i + 1) % versions.length; draw(); }, period);
       holder.replaceChildren(wrap);
     } else {
       holder.replaceChildren(el("div", { class: "pairs" }, versions.map(v => {
         const cv = el("canvas", { class: "view" });
-        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder, versions.length), colours.get(v.label));
+        drawPair(cv, imgA, imgB, sizes, reg, v.transform, mode, v.label, canvasPx(holder, versions.length), colours.get(v.label), win);
         const t = v.transform;
         return paintFrame(el("figure", { class: "frame-view", "data-frame": v.label }, cv, el("figcaption", { text: `${v.label}: B at dy ${Math.round(t.translate[0])}, dx ${Math.round(t.translate[1])}${t.rotate ? `, ${t.rotate}°` : ""}${t.scale && t.scale !== 1 ? `, scale ${t.scale}` : ""}` })), colours.get(v.label));
       })));
@@ -407,7 +419,7 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
   }
   const showButtons = [["flicker", "Flicker"], ["pair", "One view per version"]].map(([s, label]) =>
     el("button", { type: "button", "data-show": s, text: label, onclick: () => { show = s; build(); } }));
-  const drawSel = el("select", {}, el("option", { value: "colour", text: "Colour overlay (A magenta, B green)" }),
+  const drawSel = el("select", {}, el("option", { value: "colour", text: `Colour overlay (${roleLabel("a")}, ${roleLabel("b")})` }),
     el("option", { value: "b", text: "B on top" }), el("option", { value: "a", text: "A on top" }),
     el("option", { value: "blend", text: "50/50 blend" }));
   drawSel.addEventListener("change", () => { mode = drawSel.value; build(); });
@@ -423,7 +435,7 @@ function versionsView(q, ctx, imgA, imgB, sizes, hires, shared) {
     text: "All versions wrong", onclick: () => ctx.answer("all wrong", shared.withMarks(undefined)) }));
   const box = el("div", {}, el("h3", { text: `Versions (${versions.map(v => v.label).join(", ")})` }),
     el("div", { class: "bar" }, showButtons, el("label", {}, "Draw", drawSel), el("label", {}, "Frame time", speed)),
-    lookBar(el, () => [["", holder, [imgA, imgB]]]), holder, el("div", { class: "bar" }, pick));
+    lookBar(el, () => [["A", looks.sink("A"), [imgA]], ["B", looks.sink("B"), [imgB]]]), holder, el("div", { class: "bar" }, pick));
   build();
   // Canvas px per full-res px vs the normal images' own resolution: load the finer images when they would show.
   requestAnimationFrame(() => {

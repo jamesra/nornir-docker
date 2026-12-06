@@ -5,6 +5,7 @@
 // It is drawn as an SVG over the view's canvas, following its pan and zoom with a constant stroke width on screen.
 // Short labels sit beside their shape; every label shows on hover or tap. "Show overlay" hides it; the choice is
 // remembered per browser (localStorage), like look.js's Auto gamma.
+import { agentColour } from "./palette.js";
 const SVG = "http://www.w3.org/2000/svg";
 const KEY = "review-kit-overlay";
 const SHORT = 16;      // labels up to this many characters are drawn beside the shape
@@ -67,7 +68,8 @@ export function overlayLayer(cv) {
     for (const s of shapes) {
       const pts = (s.points || []).map(map);
       if (!pts.length) continue;
-      const colour = s.colour || "#ffeb3b", width = s.width || 2;
+      // the agent's colour; in the colour-blind mode red-ish shows vermillion and green-ish blue (palette.js)
+      const colour = agentColour(s.colour) || "#ffeb3b", width = s.width || 2;
       const style = { stroke: colour, "stroke-width": width, fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round" };
       let r = 0, shape = null;
       if (s.type === "circle") {

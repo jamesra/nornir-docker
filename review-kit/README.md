@@ -125,7 +125,10 @@ Internal only (James, 2026-12-01): http://192.168.0.6:8097/ on the workstation L
     `Y:\Volumes\RC3\TEM\...\334-335_ctrl-TEM_Blob_map-TEM_Blob.stos`). The page shows "Open in Pyre", a
     `pyre://open?stos=<path, percent-encoded>` link; it needs Pyre 1.8.15+ installed (registers the `pyre:` scheme).
   - The placement and versions views draw a colour overlay by default (A magenta, B green, added): matching detail
-    is grey, offsets show coloured fringes.
+    is grey, offsets show coloured fringes. The header's "Colour-blind" checkbox (per browser) swaps every red/green
+    and magenta/green pair for Okabe-Ito blue/orange/vermillion, agents' overlay shapes included; the colours live in
+    `web/palette.js`. Button text names a layer by role and colour ("A (magenta)"); answer values stay `a` / `b`.
+  - Display windows (contrast): one per frame, image or piece, each with its own Auto window (James, q000170).
   - **One decision per question** (James, 2026-12-01). A question about how two tiles overlap is an
     `image_overlap` with `versions` (each candidate placement) and the tiles' `hires` copies, never pre-rendered
     composites in `approve_images`: he needs full resolution, the colour overlay, and the option to place them

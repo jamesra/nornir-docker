@@ -1,6 +1,7 @@
 import { lookBar } from "../look.js";
 import { overlayLayer, overlayToggle } from "../overlay.js";
 import { frameColours, paintFrame, choiceFrame, drawFrameLabel } from "../frames.js";
+import { COLOURS } from "../palette.js";
 // approve_images: flicker / side by side / one at a time, all frames sharing one pan and zoom (drag, wheel, pinch).
 // A metrics table from payload.metrics. Close-up: press it, then tap a spot; the answer carries the full-res point
 // in that frame and the visible radius, and the question stays open until the agent's follow-up is answered.
@@ -36,6 +37,7 @@ export async function view(q, ctx) {
   const tables = new Map();   // frame label -> {ids, c, pairs}: its tile centres and neighbour pairs, built on use
   const holder = el("div", { "data-viewer": "" });
   let canvases = [];
+  let look = null, lookShows = null;   // the display window bar, and the frames the canvases showed when it last applied
 
   function fit(cv) { if (!v.s) v.s = Math.min(cv.width / W0, cv.height / H0); }
 
@@ -62,10 +64,14 @@ export async function view(q, ctx) {
         for (const b of Object.values(f.tile_boxes)) g.strokeRect(cv.width / 2 + (b[1] - v.cx) * k, cv.height / 2 + (b[0] - v.cy) * k, (b[3] - b[1]) * k, (b[2] - b[0]) * k);
       }
       const sx = pt => cv.width / 2 + (pt[1] - v.cx) * k, sy = pt => cv.height / 2 + (pt[0] - v.cy) * k;
-      g.strokeStyle = "#ffeb3b"; g.lineWidth = 3 * dpr;
-      for (const m of marks) {   // every frame: they share one world frame
-        const x = sx(m.point), y = sy(m.point), r = 10 * dpr;
-        g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x + r, y - r); g.lineTo(x - r, y + r); g.stroke();
+      // Seam marks: the ring image_overlap and layout_merge draw (app.css .seam-mark: 24 px across, a 3 px ring in
+      // the seam colour, a 1 px black edge outside), on every frame: they share one world frame.
+      for (const m of marks) {
+        const x = sx(m.point), y = sy(m.point);
+        g.lineWidth = 3 * dpr; g.strokeStyle = COLOURS.seam;
+        g.beginPath(); g.arc(x, y, 10.5 * dpr, 0, 2 * Math.PI); g.stroke();
+        g.lineWidth = 1 * dpr; g.strokeStyle = "#000";
+        g.beginPath(); g.arc(x, y, 12.5 * dpr, 0, 2 * Math.PI); g.stroke();
       }
       for (const ln of drawing ? [...lines, drawing] : lines) {
         g.strokeStyle = "#00e5ff"; g.fillStyle = "#00e5ff"; g.lineWidth = 3 * dpr;
@@ -94,6 +100,9 @@ export async function view(q, ctx) {
       drawFrameLabel(g, f.label, f.style, 16, dpr);   // the frame's colour, as its chip and border
       layer.draw(f.overlay, ([y, x]) => [r.width / 2 + (x - v.cx) * v.s, r.height / 2 + (y - v.cy) * v.s], v.s);
     });
+    // each canvas wears the display window of the frame it shows now (flicker and One at a time switch frames)
+    const showing = canvases.map(c => (c.idx === null ? cur : c.idx)).join();
+    if (showing !== lookShows && look) { lookShows = showing; look.refresh(); }
   }
 
   function attach(cv, idx) {
@@ -161,7 +170,7 @@ export async function view(q, ctx) {
 
   function build() {
     clearInterval(timer); timer = null;
-    const look = canvases.length ? canvases[0].cv.style.filter : "";   // the display window moves to the new canvases
+    lookShows = null;   // new canvases: the next draw gives them their frames' display windows
     let body;
     // each canvas sits in a frame-view box whose border is its frame's colour (outside the canvas, so the display
     // window's filter leaves it true)
@@ -174,7 +183,7 @@ export async function view(q, ctx) {
       canvases[0].wrap = el("div", { class: "frame-view" }, canvases[0].cv);
       body = canvases[0].wrap;
     }
-    canvases.forEach(c => { c.cv.style.filter = look; c.layer = overlayLayer(c.cv); attach(c.cv, c.idx); });
+    canvases.forEach(c => { c.layer = overlayLayer(c.cv); attach(c.cv, c.idx); });
     holder.replaceChildren(body);
     requestAnimationFrame(draw);
     if (mode === "flicker") timer = setInterval(() => { if (drawing) return; cur = (cur + 1) % frames.length; draw(); }, period);
@@ -401,9 +410,18 @@ export async function view(q, ctx) {
     return b;
   }));
 
-  // the display window filters the canvases only, so overlay colours stay true
+  // One display window per frame (James, q000170: "Completely white after contrast adjustment. Each section needs its
+  // own contrast adjustment"): each frame's Auto window comes from its own image, its row (labelled in the frame's
+  // colour) moves only that frame, and a canvas wears the window of the frame it shows, so flicker shows each frame
+  // in its own window. In One at a time the shown frame's row stays in view when the rows are folded (3+ frames).
+  // The window filters the canvases only, so overlay colours stay true.
+  look = lookBar(el, () => frames.flatMap((f, i) => {
+    const opts = { style: f.style, pinned: mode === "single" && i === cur };
+    const on = canvases.filter(c => (c.idx === null ? cur : c.idx) === i);
+    return on.length ? on.map(c => [f.label, c.cv, [f.img], opts]) : [[f.label, null, [f.img], opts]];
+  }));
   const out = el("div", {}, el("div", { class: "bar" }, modeButtons, flickerBar, showOverlay), frameRow,
-    lookBar(el, () => (holder.querySelector(".placement") ? [] : canvases.map(c => ["", c.cv, frames.map(f => f.img)]))), holder,
+    look, holder,
     el("div", { class: "bar" },
       el("button", { type: "button", text: "Zoom +", onclick: () => zoomAt(1.5, ...centre()) }),
       el("button", { type: "button", text: "Zoom −", onclick: () => zoomAt(1 / 1.5, ...centre()) }),

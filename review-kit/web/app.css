@@ -62,14 +62,15 @@ td, th { border-bottom: 1px solid var(--line); padding: 4px 10px 4px 0; text-ali
 .world img.b { cursor: grab; touch-action: none; outline: 2px solid #ffb000; }
 .world img.a { outline: 2px solid #4aa3ff; }
 .world img.piece { cursor: grab; touch-action: none; }
-.world img.sel { outline: 2px solid #00c853; }
+.world img.sel { outline: 2px solid var(--selected); }
 .world img.grouped { outline: 2px dashed #40c4ff; }
 .world img.locked { outline: 2px dashed #4aa3ff; }
 .world img.sel { outline-style: solid; }
-.world .seam-mark { position: absolute; border: 3px solid #ff1744; border-radius: 50%; pointer-events: none; z-index: 5; box-shadow: 0 0 0 1px #000; }
+/* seam marks: one ring on every type (approve_images draws the same ring on its canvas); colours from palette.js */
+.world .seam-mark { position: absolute; border: 3px solid var(--seam); border-radius: 50%; pointer-events: none; z-index: 5; box-shadow: 0 0 0 1px #000; }
 .stage.marking, .stage.marking img { cursor: crosshair; }
 .world svg.removed-x { position: absolute; pointer-events: none; z-index: 4; overflow: visible; }
-.world svg.removed-x line { stroke: #ff1744; stroke-width: 6; vector-effect: non-scaling-stroke; }
+.world svg.removed-x line { stroke: var(--removed); stroke-width: 6; vector-effect: non-scaling-stroke; }
 button.danger.toggled { background: #b71c1c; color: #fff; }
 .world .focus { position: absolute; border: 2px dashed #ffeb3b; border-radius: 50%; pointer-events: none; z-index: 3; }
 .readout { font: .9rem ui-monospace, monospace; color: var(--muted); }
@@ -173,6 +174,9 @@ body.workspace main { margin: 0; height: 100%; min-height: 0; display: grid; gap
 .look-rows[hidden] { display: none; }
 .look-rows input[type=range] { width: 100%; min-width: 0; }
 .look-name { font-weight: 600; white-space: nowrap; }
+.look-name.framed { border-left: 6px solid var(--frame, transparent); padding-left: 6px; }
+.look-name.framed.frame-dashed { border-left-style: dashed; }
+.look-rows > [hidden] { display: none; }
 .look-unit { color: var(--muted); font-size: 12px; }
 .look-rows > span:nth-child(6n) { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
@@ -203,3 +207,8 @@ button.framed, select.framed { border-left: 8px solid var(--frame, var(--line));
 button.framed.frame-dashed, select.framed.frame-dashed, .bar.frames button.frame-chip.frame-dashed { border-left-style: dashed; }
 .ws-view .frame-view { height: 100%; }
 .ws-view .pairs figure.frame-view { min-height: 0; }
+/* header: colour-blind mode (palette.js) */
+.cbtoggle { display: inline-flex; gap: 4px; align-items: center; font-size: 14px; color: var(--muted); cursor: pointer; }
+/* the transform file a question's answer changes (subject.transform), shown beside the prompt */
+.changes { font-size: .9rem; overflow-wrap: anywhere; }
+.changes b { font-weight: 600; }
