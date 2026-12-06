@@ -22,6 +22,27 @@ function Get-NornirDockerUserRoot {
     return '/srv/docker'
 }
 
+function Get-NornirCursorWorkerWorkDirs {
+    <#
+    .SYNOPSIS
+      Host parent for cursor-worker run folders and clones, plus the pre-Work layout folder if a host still has it.
+
+    .DESCRIPTION
+      Path: <DOCKER_WORK_DIR>/nornir-cursor-worker, where DOCKER_WORK_DIR is the layout contract variable
+      (stack.ps1 sets it) and defaults to <NORNIR_DOCKER_USER_ROOT>/Work.
+      Legacy: <NORNIR_DOCKER_USER_ROOT>/mounted-configs/nornir-cursor-worker when that folder exists (Work/ was
+      called mounted-configs before the 2026-10 layout move), else $null. Callers say so; they never use it silently.
+    #>
+    param([string]$DockerUserRoot = '')
+    $root = Get-NornirDockerUserRoot -DockerUserRoot $DockerUserRoot
+    $work = if ($env:DOCKER_WORK_DIR -and $env:DOCKER_WORK_DIR.Trim()) { $env:DOCKER_WORK_DIR.Trim() } else { Join-Path $root 'Work' }
+    $legacy = Join-Path (Join-Path $root 'mounted-configs') 'nornir-cursor-worker'
+    return [pscustomobject]@{
+        Path   = (Join-Path $work 'nornir-cursor-worker')
+        Legacy = $(if (Test-Path -LiteralPath $legacy) { $legacy } else { $null })
+    }
+}
+
 function Get-NornirNetMountsRunRoot {
     <#
     .SYNOPSIS
@@ -208,7 +229,7 @@ function Convert-NornirWslUncToWslLinuxPath {
 function Get-NornirCredFileNamesInDir {
     <#
     .SYNOPSIS
-      List *.cred basenames; WSL UNC paths often hide files from Get-ChildItem — fall back to C:\ and wsl.
+      List *.cred basenames; WSL UNC paths often hide files from Get-ChildItem - fall back to C:\ and wsl.
     #>
     param([Parameter(Mandatory)][string]$CredsDir)
     $names = [System.Collections.ArrayList]::new()
@@ -472,7 +493,7 @@ function Assert-NornirNetMountHostPathsReady {
 Host mount paths are not ready for docker bind mounts:
 $($issues -join [Environment]::NewLine)
 
-Example .run.nornir-net-mounts.env (WSL UNC — exact distro name from wsl -l -v):
+Example .run.nornir-net-mounts.env (WSL UNC - exact distro name from wsl -l -v):
   NORNIR_NET_MOUNTS_DIR_HOST=\\wsl.localhost\Ubuntu\mnt\c\Docker\Run\nornir-net-mounts\net-mounts
   NORNIR_NET_CREDS_DIR_HOST=\\wsl.localhost\Ubuntu\mnt\c\Docker\Run\nornir-net-mounts\secrets\net-creds
 

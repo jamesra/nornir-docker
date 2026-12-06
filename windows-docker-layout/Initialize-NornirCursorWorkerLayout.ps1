@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Per docker-machine-layout: Builds/nornir (build env), Builds/nornir-cursor-worker (thin launcher),
-  Run/nornir-cursor-worker (run secrets), mounted-configs/nornir-cursor-worker (agent clone workspaces).
+  Run/nornir-cursor-worker (run secrets), Work/nornir-cursor-worker (agent clone workspaces; was mounted-configs/).
   Copies committed example.* templates only when destination files are missing.
 
 .PARAMETER ScriptsRepoRoot
@@ -55,7 +55,7 @@ $dockerDir = Join-Path $ScriptsRepoRoot "nornir-docker"
 $buildSharedRoot = Join-Path $DockerUserRoot "Builds\nornir"
 $launcherRoot = Join-Path $DockerUserRoot "Builds\nornir-cursor-worker"
 $runWorkerRoot = Join-Path $DockerUserRoot "Run\nornir-cursor-worker"
-$mountedConfigsRoot = Join-Path $DockerUserRoot "mounted-configs\nornir-cursor-worker"
+$workerWorkRoot = Join-Path (Join-Path $DockerUserRoot "Work") "nornir-cursor-worker"
 
 Write-Host "Nornir cursor-worker machine layout under: $DockerUserRoot"
 Write-Host ""
@@ -115,7 +115,7 @@ Write-Host "Directories:"
 New-LayoutDir -Path $buildSharedRoot
 New-LayoutDir -Path $launcherRoot
 New-LayoutDir -Path $runWorkerRoot
-New-LayoutDir -Path $mountedConfigsRoot
+New-LayoutDir -Path $workerWorkRoot
 Write-Host ""
 
 if (-not $SkipEnvCopy) {
@@ -143,7 +143,7 @@ Nornir cursor-worker launcher (D:\Docker machine layout)
 
 Run secrets:  $runWorkerRoot\nornir-cursor-worker.run.env
 Build images: cd $buildSharedRoot then .\build-nornir-images.ps1
-Agent clones: $mountedConfigsRoot\nornir-cursor-worker-<stamp>-<guid>\
+Agent clones: $workerWorkRoot\nornir-cursor-worker-<stamp>-<guid>\
 
 Set user env:
   NORNIR_DOCKER_USER_ROOT=$DockerUserRoot

@@ -3,12 +3,12 @@
   Build (optional) and run the Nornir Cursor self-hosted cloud agent worker image.
 
 .DESCRIPTION
-  By default, creates a unique folder under D:\Docker\mounted-configs\nornir-cursor-worker (see -AgentCloneParent), runs a host-side git clone
+  By default, creates a unique folder under <DOCKER_WORK_DIR>/nornir-cursor-worker (see -AgentCloneParent), runs a host-side git clone
   into it (same pattern as topography/docker/start-cursor-worker.ps1), and bind-mounts that directory at /workspace.
   The container entrypoint then pull/submodule/pip as usual.
   Use -LiveMount to bind-mount a host path at /workspace (RepoRoot if -WorkspaceMountPath omitted).
   Use -LiveMount -UseUniqueWorkspaceFolder to create an empty unique folder per run under -WorkspaceRunParent
-  (default D:\Docker\mounted-configs\nornir-cursor-worker); the container uses clone strategy and clones into /workspace (same isolation idea as D:\agents host-clone mode).
+  (default <DOCKER_WORK_DIR>/nornir-cursor-worker); the container uses clone strategy and clones into /workspace (same isolation idea as D:\agents host-clone mode).
   Use -UseNamedDockerVolume for a Docker named volume at /workspace (compose-style persistence).
 
   Loads nornir-docker/.env.cursor-worker (or optional override under $NORNIR_DOCKER_USER_ROOT) into the host process for keys like CURSOR_API_KEY when not already set.
@@ -53,7 +53,9 @@
   With -LiveMount only: create a new empty directory under -WorkspaceRunParent (timestamp + short guid) and mount it at /workspace. The container uses NORNIR_WORKSPACE_STRATEGY=clone (default) and clones into /workspace. Use -RemoveCloneAfter to delete the folder after exit.
 
 .PARAMETER WorkspaceRunParent
-  Parent directory for -UseUniqueWorkspaceFolder. Default: D:\Docker\mounted-configs\nornir-cursor-worker
+  Parent directory for -UseUniqueWorkspaceFolder. Default: <DOCKER_WORK_DIR>/nornir-cursor-worker, where
+  DOCKER_WORK_DIR (set by stack.ps1) defaults to <NORNIR_DOCKER_USER_ROOT>/Work (D:\Docker\Work on Windows,
+  /srv/docker/Work on Linux). Warns when the host still has the pre-Work mounted-configs\nornir-cursor-worker.
 
 .PARAMETER LiveMount
   Bind-mount WorkspaceMountPath (or RepoRoot if unset), or a unique folder when -UseUniqueWorkspaceFolder, at /workspace (no host isolated clone). Takes precedence over -UseNamedDockerVolume.
@@ -62,7 +64,7 @@
   Mount the Docker named volume (-WorkspaceVolume) at /workspace instead of a unique folder under -AgentCloneParent.
 
 .PARAMETER AgentCloneParent
-  Host directory for isolated clones when neither -LiveMount nor -UseNamedDockerVolume. Default: D:\Docker\mounted-configs\nornir-cursor-worker
+  Host directory for isolated clones when neither -LiveMount nor -UseNamedDockerVolume. Default: same as -WorkspaceRunParent.
 
 .PARAMETER CloneUrl
   Git clone URL for isolated clone. Default: origin remote of RepoRoot.
@@ -87,10 +89,10 @@
   Do not pass --env-file (use only explicit -e / host env).
 
 .EXAMPLE
-  .\nornir-docker\start-cursor-worker.ps1 -LiveMount -UseUniqueWorkspaceFolder -WorkspaceRunParent 'D:\Docker\mounted-configs\nornir-cursor-worker' -EnvFilePath 'D:\Docker\Builds\nornir-cursor-worker\.env.cursor-worker'
+  .\nornir-docker\start-cursor-worker.ps1 -LiveMount -UseUniqueWorkspaceFolder -WorkspaceRunParent 'D:\Docker\Work\nornir-cursor-worker' -EnvFilePath 'D:\Docker\Builds\nornir-cursor-worker\.env.cursor-worker'
 
 .EXAMPLE
-  .\nornir-docker\start-cursor-worker.ps1 -LiveMount -WorkspaceMountPath 'D:\Docker\mounted-configs\nornir-cursor-worker\fixed-src' -EnvFilePath 'D:\Docker\Builds\nornir-cursor-worker\.env.cursor-worker'
+  .\nornir-docker\start-cursor-worker.ps1 -LiveMount -WorkspaceMountPath 'D:\Docker\Work\nornir-cursor-worker\fixed-src' -EnvFilePath 'D:\Docker\Builds\nornir-cursor-worker\.env.cursor-worker'
 
 .EXAMPLE
   .\nornir-docker\start-cursor-worker.ps1
@@ -118,7 +120,7 @@ param(
     [switch]$SmokeTest,
     [switch]$LiveMount,
     [switch]$UseNamedDockerVolume,
-    [string]$AgentCloneParent = "D:\Docker\mounted-configs\nornir-cursor-worker",
+    [string]$AgentCloneParent = "",
     [string]$CloneUrl = "",
     [string]$CloneBranch = "",
     [switch]$RemoveCloneAfter,
@@ -129,7 +131,7 @@ param(
     [string]$EnvFilePath = "",
     [string]$WorkspaceMountPath = "",
     [switch]$UseUniqueWorkspaceFolder,
-    [string]$WorkspaceRunParent = "D:\Docker\mounted-configs\nornir-cursor-worker",
+    [string]$WorkspaceRunParent = "",
     [switch]$DevParityMounts
 )
 
@@ -163,6 +165,20 @@ $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).ProviderPath
 if ($UseUniqueWorkspaceFolder -and -not $LiveMount) {
     Write-Error "-UseUniqueWorkspaceFolder requires -LiveMount."
     exit 1
+}
+
+# Run folders and clones go under the layout's Work/ (DOCKER_WORK_DIR), not the old mounted-configs/.
+if (-not $AgentCloneParent -or -not $WorkspaceRunParent) {
+    $workDirs = Get-NornirCursorWorkerWorkDirs
+    if (-not $AgentCloneParent) { $AgentCloneParent = $workDirs.Path }
+    if (-not $WorkspaceRunParent) { $WorkspaceRunParent = $workDirs.Path }
+    if ($workDirs.Legacy) {
+        Write-Warning @"
+This host still has the pre-Work folder $($workDirs.Legacy).
+Run folders now go under $($workDirs.Path) (created if missing); the old folder is not used.
+Remove old clones there with Cleanup-CursorWorkerClones.ps1 (it also scans the old folder), then delete it.
+"@
+    }
 }
 
 # Default to GPU on (override with -NoGpu). Keep -Gpu for backward compatibility.
@@ -503,8 +519,7 @@ $dockerArgs += $volumeArgs
 $dockerArgs += @("-w", "/workspace")
 
 if ($useDevParityMounts) {
-    $dockerUserRoot = $env:NORNIR_DOCKER_USER_ROOT
-    if ([string]::IsNullOrWhiteSpace($dockerUserRoot)) { $dockerUserRoot = 'D:\Docker' }
+    $dockerUserRoot = Get-NornirDockerUserRoot
     $parity = Add-NornirDevParityDockerRunArgs -ScriptsRepoRoot $RepoRoot -DockerUserRoot $dockerUserRoot
     if ($parity.Enabled) {
         $dockerArgs += $parity.DockerArgs

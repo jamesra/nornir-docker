@@ -13,11 +13,15 @@
 
   Use -WhatIf to list actions without deleting. Use -Confirm:$false to skip confirmation prompts.
 
+  With neither parent given, also scans the pre-Work folder <NORNIR_DOCKER_USER_ROOT>/mounted-configs/nornir-cursor-worker
+  when a host still has it (it says so).
+
 .PARAMETER WorkspaceRunParent
-  Parent of per-run unique folders (default matches start-cursor-worker.ps1).
+  Parent of per-run unique folders. Default matches start-cursor-worker.ps1: <DOCKER_WORK_DIR>/nornir-cursor-worker,
+  where DOCKER_WORK_DIR defaults to <NORNIR_DOCKER_USER_ROOT>/Work (D:\Docker\Work on Windows, /srv/docker/Work on Linux).
 
 .PARAMETER AgentCloneParent
-  Parent of isolated host clones (default matches start-cursor-worker.ps1).
+  Parent of isolated host clones (default: same as WorkspaceRunParent, matching start-cursor-worker.ps1).
 
 .EXAMPLE
   .\Cleanup-CursorWorkerClones.ps1 -WhatIf
@@ -27,14 +31,24 @@
 #>
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
 param(
-    [string]$WorkspaceRunParent = "D:\Docker\mounted-configs\nornir-cursor-worker",
+    [string]$WorkspaceRunParent = "",
     # start-cursor-worker.ps1 creates nornir-agent-* clones next to the per-run folders.
-    [string]$AgentCloneParent = (Join-Path (Join-Path $(if ($env:NORNIR_DOCKER_USER_ROOT) { $env:NORNIR_DOCKER_USER_ROOT } else { 'D:\Docker' }) 'mounted-configs') 'nornir-cursor-worker')
+    [string]$AgentCloneParent = ""
 )
 
 $ErrorActionPreference = "Continue"
 
 . (Join-Path $PSScriptRoot "CursorWorkerWorkspaceGit.ps1")
+. (Join-Path $PSScriptRoot "NornirDevRunMounts.ps1")
+
+$workDirs = Get-NornirCursorWorkerWorkDirs
+$scanLegacy = (-not $WorkspaceRunParent) -and (-not $AgentCloneParent) -and $workDirs.Legacy
+if (-not $WorkspaceRunParent) { $WorkspaceRunParent = $workDirs.Path }
+if (-not $AgentCloneParent) { $AgentCloneParent = $workDirs.Path }
+Write-Host "Scanning: $WorkspaceRunParent$(if ($AgentCloneParent -ne $WorkspaceRunParent) { ", $AgentCloneParent" })"
+if ($scanLegacy) {
+    Write-Host "Also scanning the pre-Work folder (start-cursor-worker.ps1 no longer uses it): $($workDirs.Legacy)"
+}
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     Write-Error "Cleanup-CursorWorkerClones: 'docker' is not on PATH. Bind mounts cannot be verified; exiting without removing any folders."
@@ -118,6 +132,9 @@ $workspaceCandidates = Get-NornirCursorWorkerCleanupCandidates -Parent $Workspac
 $agentCandidates = Get-NornirCursorWorkerCleanupCandidates -Parent $AgentCloneParent -NameRegex '^nornir-agent-'
 
 $all = @($workspaceCandidates) + @($agentCandidates)
+if ($scanLegacy) {
+    $all += @(Get-NornirCursorWorkerCleanupCandidates -Parent $workDirs.Legacy -NameRegex '^nornir-(cursor-worker|agent)-')
+}
 if ($all.Count -eq 0) {
     Write-Host "No candidate folders found under WorkspaceRunParent or AgentCloneParent."
     exit 0
