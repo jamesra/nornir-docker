@@ -21,20 +21,6 @@
             Ports          = @()
             Os             = @('windows', 'linux')
         }
-        'review-kit' = @{
-            Engine         = 'compose'
-            Description    = 'Review service: agents post questions, James answers (internal only: LAN address, no proxy route)'
-            ComposeFiles   = @('nornir-docker/compose.review-kit.yaml')
-            DefaultService = 'review-kit'
-            Example        = 'nornir-docker/review-kit/example.review-kit.run.env'
-            Required       = @('REVIEW_KIT_BIND_HOST', 'REVIEW_KIT_RELAY_OUT_SHARE')
-            Secrets        = @()
-            DataDirs       = @('blobs', 'archive', 'sets', 'answers')
-            HealthUrl      = 'http://{REVIEW_KIT_BIND_HOST}:{REVIEW_KIT_HOST_PORT}/api/types'
-            Images         = @('nornir-review-kit:latest')
-            Ports          = @(8097)
-            Os             = @('windows', 'linux')
-        }
         'nornir-cursor-worker' = @{
             Engine      = 'script'
             Description = 'Cursor self-hosted agent worker'
