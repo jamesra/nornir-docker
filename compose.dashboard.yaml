@@ -8,7 +8,8 @@ name: nornir-dashboard
 #   .\nornir-docker\start-dashboard.ps1
 #   .\nornir-docker\start-dashboard.ps1 -Rebuild   # rebuild image + recreate container
 #   docker compose -f nornir-docker/compose.dashboard.yaml up -d --build
-# then open http://127.0.0.1:8087
+# then open http://127.0.0.1/ (port 80; NORNIR_DASHBOARD_BIND_HOST and
+# NORNIR_DASHBOARD_HOST_PORT change the published address)
 #
 # Point builds at the shared broker:
 #   export NORNIR_MQTT_HOST=<this-host-or-mosquitto>
