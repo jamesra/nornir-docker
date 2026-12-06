@@ -4,10 +4,13 @@
 
 .DESCRIPTION
   Host entry point is nd-build so it does not shadow a locally installed nornir-build.
-  Default image: nornir:dev (override with NORNIR_DOCKER_IMAGE).
+  Default image: the build appliance's images (what `stack.ps1 nornir-build pull` / docker-pull.ps1 fetch):
+  nornir:cupy with -Gpu or NORNIR_DOCKER_GPU=1, else nornir:prod. NORNIR_DOCKER_IMAGE overrides it
+  (e.g. nornir:dev for a locally built development image).
 
 .PARAMETER Gpu
-  Passes --gpus all to docker run (use with nornir:cupy image).
+  Passes --gpus all to docker run and defaults the image to nornir:cupy. The host needs an NVIDIA driver and
+  Docker GPU passthrough (NVIDIA container toolkit on Linux).
 
 .PARAMETER NornirBuildArgs
   All remaining arguments are forwarded to nornir-build inside the container.
@@ -22,12 +25,13 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'NornirDockerRun.ps1')
 
-$image = if ($env:NORNIR_DOCKER_IMAGE) { $env:NORNIR_DOCKER_IMAGE } else { 'nornir:dev' }
+$useGpu = $Gpu -or ($env:NORNIR_DOCKER_GPU -eq '1')
+$image = if ($env:NORNIR_DOCKER_IMAGE) { $env:NORNIR_DOCKER_IMAGE } elseif ($useGpu) { 'nornir:cupy' } else { 'nornir:prod' }
 $work = (Get-Location).ProviderPath
 
 $runArgs = [System.Collections.ArrayList]@('run', '--rm', '-i')
 Add-NornirDockerInteractiveTtyArgs -RunArgs $runArgs
-Add-NornirDockerGpuArgs -RunArgs $runArgs -Gpu:$Gpu
+Add-NornirDockerGpuArgs -RunArgs $runArgs -Gpu:$useGpu -ForceGpuFlagOnly
 Add-NornirDockerUlimitArgs -RunArgs $runArgs
 Add-NornirDockerExtraRunArgs -RunArgs $runArgs
 Add-NornirDockerMqttRunArgs -RunArgs $runArgs
