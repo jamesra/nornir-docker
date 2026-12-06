@@ -668,6 +668,12 @@ def test_layout_merge_type(store):
     store.answer(n, {"answer": "placed", "data": {"pieces": {"body": [0, 0], "frag_869": [120, 1980]},
                                                   "moved": ["frag_869"], "from": "first repair", "precision": 4.0}})
     assert store.question(n)["latest"]["data"]["pieces"]["frag_869"] == [120, 1980]
+    # James, 2026-12-05 (q000874): the pieces do not overlap at all
+    store.answer(n, {"answer": "no overlap", "data": {}})
+    store.answer(n, {"answer": "no overlap", "data": {"removed": ["frag_869"]}})
+    assert store.question(n)["latest"]["answer"] == "no overlap"
+    with pytest.raises(Invalid):
+        store.answer(n, {"answer": "no overlap", "data": {"removed": "frag_869"}})
     bad = layout_merge_question(store)
     bad["payload"]["pieces"] = bad["payload"]["pieces"][:1]
     with pytest.raises(Invalid):

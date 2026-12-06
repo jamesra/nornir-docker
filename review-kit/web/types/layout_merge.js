@@ -397,6 +397,10 @@ export async function view(q, ctx) {
           pos.forEach((o, k) => { all[k] = round(o); });
           return ctx.answer("placed", withMarks({ pieces: all, moved: movedLabels(), from, precision: +(1 / z).toFixed(2), removed: [...removed], groups: savedGroups(), grouped: [...new Set(groupOf.values())] }));
         } }),
+      // James, 2026-12-05 (q000874): "They do not overlap. There should be an option to indicate this."
+      el("button", { type: "button", "data-choice": "no overlap", class: chosen === "no overlap" ? "chosen" : null, text: "No overlap",
+        title: "No movable piece shares tissue with the fixed piece or with another piece: they are left where they are, unjoined",
+        onclick: () => ctx.answer("no overlap", withMarks(removed.size ? { removed: [...removed] } : {})) }),
       el("button", { type: "button", "data-choice": "unsure", class: chosen === "unsure" ? "chosen" : null, text: "Unsure…", title: "Saves where the pieces are now too, so the agent (or your note) can refer to it",
         onclick: () => {
           const all = {};
