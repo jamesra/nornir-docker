@@ -164,13 +164,26 @@ clone_shallow_or_full() {
     echo "cursor-dev-entry: cursor-dev-clone uses full clone depth for submodule checkout (NORNIR_CLONE_DEPTH=0)." >&2
   fi
   if [[ "${d}" == "0" || "${d}" == "full" ]]; then
-    git clone --recurse-submodules --branch "${NORNIR_CLONE_BRANCH}" "${NORNIR_CLONE_URL}" /workspace
+    _submodule_sync_git clone --recurse-submodules --branch "${NORNIR_CLONE_BRANCH}" "${NORNIR_CLONE_URL}" /workspace
   else
-    git clone --depth "${d}" --branch "${NORNIR_CLONE_BRANCH}" "${NORNIR_CLONE_URL}" /workspace
+    _submodule_sync_git clone --depth "${d}" --branch "${NORNIR_CLONE_BRANCH}" "${NORNIR_CLONE_URL}" /workspace
   fi
 }
 
+# Commits in /workspace (umbrella and submodules) that are on a local branch or HEAD but on no remote-tracking branch.
+# They exist only in this clone; NORNIR_CLONE_REFRESH=1 deletes them.
+report_unpushed_commits() {
+  local umbrella sub n
+  umbrella="$(git rev-list --count HEAD --branches --not --remotes 2>/dev/null || echo '?')"
+  sub=0
+  while IFS= read -r n; do
+    [[ "${n}" =~ ^[0-9]+$ ]] && sub=$((sub + n))
+  done < <(git submodule foreach --quiet --recursive 'git rev-list --count HEAD --branches --not --remotes 2>/dev/null || true' 2>/dev/null || true)
+  echo "cursor-dev-entry: unpushed commits in this clone: umbrella ${umbrella}, submodules ${sub}." >&2
+}
+
 ensure_clone_strategy() {
+  source_submodule_sync
   if [[ "${NORNIR_CLONE_REFRESH:-}" == "1" ]]; then
     wipe_workspace
   fi
@@ -178,10 +191,13 @@ ensure_clone_strategy() {
   if [[ -d /workspace/.git ]]; then
     cd /workspace
     repair_broken_submodule_gitdirs
-    git fetch --prune origin
+    _submodule_sync_git fetch --prune origin
     git checkout "${NORNIR_CLONE_BRANCH}"
-    git pull --ff-only origin "${NORNIR_CLONE_BRANCH}" || {
-      echo "cursor-dev-entry: git pull --ff-only failed; set NORNIR_CLONE_REFRESH=1 to re-clone." >&2
+    _submodule_sync_git pull --ff-only origin "${NORNIR_CLONE_BRANCH}" || {
+      echo "cursor-dev-entry: git pull --ff-only origin ${NORNIR_CLONE_BRANCH} failed (local and remote branches differ)." >&2
+      report_unpushed_commits
+      echo "cursor-dev-entry: NORNIR_CLONE_REFRESH=1 re-clones by deleting /workspace, including every commit that exists only in this clone." >&2
+      echo "cursor-dev-entry: get those commits out first: nornir-docker-devcontainer skill, 'Rescue unpushed commits from the clone volume' (git bundle, then push from the host)." >&2
       exit 1
     }
   else
@@ -198,8 +214,20 @@ ensure_clone_strategy() {
   submodule_sync_full
 }
 
+# A Windows checkout bind-mounted by Docker Desktop (WSL2: fs type 9p, aname=drvfs) has CRLF files whose index blobs
+# are LF. On the host, Git for Windows reads them with core.autocrlf=true from its system gitconfig; this image has
+# none, so git here would list every CRLF file in a package without .gitattributes as modified. Match the host.
+# Linux checkouts and the clone volume are not drvfs and keep LF.
+match_windows_checkout_line_endings() {
+  if awk '$5 == "/workspace" && / - 9p / && /aname=drvfs/ { found = 1 } END { exit !found }' /proc/self/mountinfo 2>/dev/null; then
+    git config --system core.autocrlf true ||
+      echo "cursor-dev-entry: warning: could not set core.autocrlf=true for the Windows checkout; git may show CRLF files as modified." >&2
+  fi
+}
+
 prepare_mounted_workspace() {
   source_submodule_sync
+  match_windows_checkout_line_endings
   if [[ ! -d /workspace/.git ]]; then
     if workspace_nonempty; then
       echo "ERROR: /workspace is not empty but is not a git repo; refusing to clone into it." >&2
@@ -213,11 +241,11 @@ prepare_mounted_workspace() {
 
   cd /workspace
   repair_broken_submodule_gitdirs
-  git fetch --prune origin
+  _submodule_sync_git fetch --prune origin
 
   if [[ "${NORNIR_SYNC_REMOTE:-}" == "1" ]]; then
     git checkout "${NORNIR_CLONE_BRANCH}"
-    git pull --ff-only origin "${NORNIR_CLONE_BRANCH}" || {
+    _submodule_sync_git pull --ff-only origin "${NORNIR_CLONE_BRANCH}" || {
       echo "cursor-dev-entry: NORNIR_SYNC_REMOTE=1 but git pull --ff-only failed." >&2
       exit 1
     }
