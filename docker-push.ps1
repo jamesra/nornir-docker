@@ -18,12 +18,19 @@
   one. Bump VERSION (nornir-bump-version) and rebuild. -Force does not change
   this. Floating tags (cupy, prod, latest, dev, ...) still move to the new image.
 
-  prod and cupy are release images: their org.opencontainers.image.version and
-  .revision labels must equal this checkout's VERSION and git HEAD. If any
-  selected one does not (a failed or partial build left an older image), nothing
-  is tagged or pushed and the script fails, unless -Force. After each push the
-  GHCR tag's digest is read back and must match the local image, or the script
-  fails.
+  The nornir:* images (dev, dev-cursor-base, cursor-worker, prod, cupy) are
+  checked before anything is pushed. Their org.opencontainers.image.version and
+  .revision labels must equal this checkout's VERSION and git HEAD, as
+  docker-build.ps1 stamps them. If any selected one fails, nothing is tagged or
+  pushed:
+    - revision label 'unknown' or empty, or version label not VERSION (e.g. an
+      image built by compose, labelled 0.0.0-dev / unknown, or a leftover from
+      an older release): always refused, -Force does not override it;
+    - revision label a different commit (a failed or partial build left an
+      older image): refused unless -Force.
+  The error names each image and its docker-build.ps1 command. After each push
+  the GHCR tag's digest is read back and must match the local image, or the
+  script fails.
 
   Requires docker login to ghcr.io first (PAT with write:packages).
 
@@ -72,8 +79,10 @@
 
 .PARAMETER Force
   Push floating tags even when the remote digest already matches, and push
-  release images whose labels do not match VERSION and HEAD (with a warning).
-  Never re-pushes a versioned tag that GHCR already has.
+  nornir:* images whose revision label is another commit (with a warning).
+  Never pushes an image whose revision label is 'unknown' or whose version
+  label is not VERSION, and never re-pushes a versioned tag that GHCR already
+  has.
 
 .PARAMETER DryRun
   Print docker tag/push commands without running them. Still skips unchanged
@@ -191,10 +200,12 @@ function Get-LocalRepoDigests {
         return $null
     }
     $parsed = $json | ConvertFrom-Json
+    # Leading comma: a bare `return @()` unrolls to $null, and a built image never pushed (RepoDigests [])
+    # would then count as not built.
     if ($null -eq $parsed) {
-        return @()
+        return , @()
     }
-    return @($parsed)
+    return , @($parsed)
 }
 
 function Test-RemoteDigestMatchesLocal {
@@ -249,6 +260,36 @@ function Get-VersionTagPushDecision {
         Decision = 'refuse'
         Reason = "$reference already exists on GHCR with digest $($Remote.Digest); local $LocalLabel is $localText. Versioned tags are immutable: $BumpHint and rebuild"
     }
+}
+
+function Get-ImageFreshnessProblem {
+    <#
+    .SYNOPSIS
+      Check a nornir:* image's version and revision labels against this checkout before it is pushed.
+    .DESCRIPTION
+      2026-12-01: a failed build left the 1.7.18 images in place and the push tagged them as 1.7.19.
+      2026-12-06: compose builds nornir:dev-cursor-base labelled version 0.0.0-dev, revision unknown, and a
+      bare push would have published it as dev-cursor-base-<VERSION>. An image must carry this checkout's
+      VERSION and HEAD, as docker-build.ps1 stamps them. No docker access: pass the label values.
+      Returns @{ Problem = '' or text; Overridable = $true when -Force may push it anyway }. An unknown
+      revision or a wrong version is never overridable: it would put a wrong immutable versioned tag on GHCR.
+    #>
+    param(
+        [AllowEmptyString()][string]$ImageVersion = '',
+        [AllowEmptyString()][string]$Revision = '',
+        [Parameter(Mandatory)][string]$Version,
+        [AllowEmptyString()][string]$RepoHead = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($Revision) -or $Revision -eq 'unknown') {
+        return @{ Problem = "revision label is '$Revision' (not built by docker-build.ps1 from a git checkout; compose builds are labelled unknown)"; Overridable = $false }
+    }
+    if ($ImageVersion -ne $Version) {
+        return @{ Problem = "version label is '$ImageVersion' but VERSION is '$Version'"; Overridable = $false }
+    }
+    if ($Revision -ne $RepoHead) {
+        return @{ Problem = "revision label is '$Revision' but this checkout is at '$RepoHead'"; Overridable = $true }
+    }
+    return @{ Problem = ''; Overridable = $true }
 }
 
 function Get-CheckoutShortSha {
@@ -311,16 +352,19 @@ function Get-PushCatalogue {
             Key = 'dev'; Local = 'nornir:dev'; RemoteRepo = $nornir; Floating = 'dev'; VersionTag = "dev-$Version"
             Aliases = @('dev', 'nornir:dev')
             Rebuild = 'docker-build.ps1 -Images dev'
+            CheckFresh = $true
         },
         @{
             Key = 'dev-cursor-base'; Local = 'nornir:dev-cursor-base'; RemoteRepo = $nornir; Floating = 'dev-cursor-base'; VersionTag = "dev-cursor-base-$Version"
             Aliases = @('dev-cursor-base', 'nornir:dev-cursor-base')
             Rebuild = 'docker-build.ps1 -Images dev-cursor-base'
+            CheckFresh = $true
         },
         @{
             Key = 'cursor-worker'; Local = 'nornir:cursor-worker'; RemoteRepo = $nornir; Floating = 'cursor-worker'; VersionTag = "cursor-worker-$Version"
             Aliases = @('cursor-worker', 'nornir:cursor-worker')
             Rebuild = 'docker-build.ps1 -Images cursor-worker'
+            CheckFresh = $true
         },
         @{
             Key = 'prod'; Local = 'nornir:prod'; RemoteRepo = $nornir; Floating = 'prod'; VersionTag = "prod-$Version"
@@ -424,6 +468,7 @@ function Get-ImagePushPlan {
         Action = 'skip'
         RevisionProblem = ''
         StaleProblem = ''
+        LabelProblem = ''
         VersionProblem = ''
         RepoDigests = @()
     }
@@ -445,14 +490,13 @@ function Get-ImagePushPlan {
     $plan.Built = & $getLabel 'org.opencontainers.image.created'
     $plan.RepoDigests = @($repoDigests)
     if ($Item.CheckFresh) {
-        # 2026-12-01: a failed build left the 1.7.18 images in place and the push tagged them as 1.7.19.
-        # A release image must carry this checkout's VERSION and HEAD, or it is a leftover from an older build.
-        $imageVersion = & $getLabel 'org.opencontainers.image.version'
-        if ($imageVersion -ne $ver) {
-            $plan.StaleProblem = "image version label is '$imageVersion' but VERSION is '$ver'"
+        $fresh = Get-ImageFreshnessProblem -ImageVersion (& $getLabel 'org.opencontainers.image.version') `
+            -Revision $plan.Revision -Version $ver -RepoHead $RepoHead
+        if ($fresh.Problem -and $fresh.Overridable) {
+            $plan.StaleProblem = $fresh.Problem
         }
-        elseif ($plan.Revision -ne $RepoHead) {
-            $plan.StaleProblem = "image revision label is '$($plan.Revision)' but this checkout is at '$RepoHead'"
+        elseif ($fresh.Problem) {
+            $plan.LabelProblem = $fresh.Problem
         }
     }
     if ($Item.VersionFrom -eq 'revision') {
@@ -516,6 +560,12 @@ function Get-ImagePushPlan {
     $plan.PushFloating = $Force -or ($plan.FloatingState -ne 'clean')
     # Never -Force: a versioned tag is pushed only when GHCR does not have it yet.
     $plan.PushVersion = $hasVersion -and ($versionDecision.Decision -eq 'push')
+    if ($plan.LabelProblem) {
+        $plan.PushFloating = $false
+        $plan.PushVersion = $false
+        $plan.Action = "refuse ($($plan.LabelProblem); build with $($plan.Rebuild))"
+        return $plan
+    }
     if ($plan.RevisionProblem -and -not $Force) {
         $plan.PushFloating = $false
         $plan.PushVersion = $false
@@ -616,6 +666,15 @@ if ($List) {
     }
     Write-Host 'Not listed: eclipse-mosquitto:2 and nginx (public upstream images).'
     return
+}
+
+# An image labelled with another version or an unknown revision (e.g. built by compose) must never get this
+# VERSION's immutable tag: no override.
+$mislabelled = @($plans | Where-Object { $_.LabelProblem })
+if ($mislabelled.Count) {
+    $lines = $mislabelled | ForEach-Object { "  $($_.Local): $($_.LabelProblem). Build it with .\nornir-docker\$($_.Rebuild) from this checkout." }
+    Write-Error ("Not pushing anything: these images are not labelled with this checkout's VERSION ($ver) and a known revision`n" +
+        ($lines -join "`n"))
 }
 
 # A partial build (one image built, another failed) must not publish half a release: check every selected
