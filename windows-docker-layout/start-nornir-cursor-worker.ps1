@@ -9,7 +9,8 @@
   Run env default: D:\Docker\Run\nornir-cursor-worker\nornir-cursor-worker.run.env when present.
 
 .PARAMETER RepoRoot
-  Monorepo root (parent of nornir-docker). If omitted, uses environment variable NORNIR_MONOREPO_ROOT.
+  Monorepo root (parent of nornir-docker). If omitted, uses NORNIR_REPO_ROOT_HOST from the environment, then from
+  <NORNIR_DOCKER_USER_ROOT>\Run\_host\host.env, then the deprecated NORNIR_MONOREPO_ROOT (with a warning).
 
 .PARAMETER EnvFilePath
   Path to worker run env. Default: $NORNIR_CURSOR_WORKER_ENV_FILE, then D:\Docker\Run\nornir-cursor-worker\nornir-cursor-worker.run.env, then legacy .env.cursor-worker next to this script.
@@ -38,12 +39,28 @@ try {
 catch {
 }
 
+# Repo root: -RepoRoot, else NORNIR_REPO_ROOT_HOST from the process env, else from Run\_host\host.env, else the
+# deprecated NORNIR_MONOREPO_ROOT (still read, with a warning).
 if (-not $RepoRoot) {
+    $RepoRoot = $env:NORNIR_REPO_ROOT_HOST
+}
+if (-not $RepoRoot) {
+    $userRoot = if ($env:NORNIR_DOCKER_USER_ROOT) { $env:NORNIR_DOCKER_USER_ROOT } else { 'D:\Docker' }
+    $hostEnv = Join-Path $userRoot 'Run\_host\host.env'
+    if (Test-Path -LiteralPath $hostEnv) {
+        $line = Select-String -LiteralPath $hostEnv -Pattern '^\s*NORNIR_REPO_ROOT_HOST\s*=\s*(.+?)\s*$' | Select-Object -First 1
+        if ($line) {
+            $RepoRoot = $line.Matches[0].Groups[1].Value.Trim('"', "'")
+        }
+    }
+}
+if (-not $RepoRoot -and $env:NORNIR_MONOREPO_ROOT) {
+    Write-Warning "NORNIR_MONOREPO_ROOT is deprecated; set NORNIR_REPO_ROOT_HOST (e.g. in Run\_host\host.env) instead."
     $RepoRoot = $env:NORNIR_MONOREPO_ROOT
 }
 if (-not $RepoRoot) {
     Write-Error @"
-RepoRoot not set. Pass -RepoRoot 'D:\src\git\nornir' or set environment variable NORNIR_MONOREPO_ROOT to your monorepo root (parent of nornir-docker).
+RepoRoot not set. Pass -RepoRoot 'D:\src\git\nornir' or set NORNIR_REPO_ROOT_HOST to your monorepo root (parent of nornir-docker), in the environment or in <NORNIR_DOCKER_USER_ROOT>\Run\_host\host.env.
 "@
     exit 1
 }

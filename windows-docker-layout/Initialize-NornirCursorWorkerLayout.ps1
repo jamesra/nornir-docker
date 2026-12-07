@@ -147,7 +147,7 @@ Agent clones: $workerWorkRoot\nornir-cursor-worker-<stamp>-<guid>\
 
 Set user env:
   NORNIR_DOCKER_USER_ROOT=$DockerUserRoot
-  NORNIR_MONOREPO_ROOT=$ScriptsRepoRoot  (host scripts only; not agent /workspace)
+  NORNIR_REPO_ROOT_HOST=$ScriptsRepoRoot  (host scripts only; not agent /workspace; or put it in Run\_host\host.env)
 
 Start: & '$launcherRoot\start-nornir-cursor-worker.ps1'
 "@ | Set-Content -LiteralPath $readmePath -Encoding utf8
@@ -167,6 +167,6 @@ Write-Host ""
 Write-Host "Next steps:"
 Write-Host "  1. Edit $workerRunEnv (CURSOR_API_KEY, GITHUB_TOKEN, clone URL/branch)"
 Write-Host "  2. Optional: set NORNIR_WORKER_DEV_PARITY_MOUNTS=1 after configuring $DockerUserRoot\Run\nornir-dev\"
-Write-Host "  3. Set user env NORNIR_DOCKER_USER_ROOT=$DockerUserRoot and NORNIR_MONOREPO_ROOT=$ScriptsRepoRoot"
+Write-Host "  3. Set user env NORNIR_DOCKER_USER_ROOT=$DockerUserRoot and NORNIR_REPO_ROOT_HOST=$ScriptsRepoRoot (or in $DockerUserRoot\Run\_host\host.env)"
 Write-Host "  4. cd $buildSharedRoot; .\build-nornir-images.ps1"
 Write-Host "  5. & '$launcherRoot\start-nornir-cursor-worker.ps1'"
