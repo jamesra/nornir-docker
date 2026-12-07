@@ -111,9 +111,9 @@ COPY dm4 ./dm4
 COPY nornir-buildmanager ./nornir-buildmanager
 
 # TEM pipeline wrappers for interactive shells (~/scripts on PATH). Copy before optional package rm.
-# Install TEM* without .sh; keep _nornir_tem_common.sh for sourced helpers.
+# Install TEM* and CMP* without .sh; keep _nornir_tem_common.sh for sourced helpers.
 RUN mkdir -p /root/scripts \
-    && for f in ./nornir-buildmanager/scripts/TEM*.sh; do \
+    && for f in ./nornir-buildmanager/scripts/TEM*.sh ./nornir-buildmanager/scripts/CMP*.sh; do \
          cp "$f" "/root/scripts/$(basename "${f%.sh}")"; \
        done \
     && cp ./nornir-buildmanager/scripts/_nornir_tem_common.sh /root/scripts/ \
@@ -173,7 +173,7 @@ RUN printf '%s\n' \
     '      echo "  nornir-build --help"' \
     '      echo ""' \
     '      echo "Scripts in ~/scripts (on PATH):"' \
-    '      for _nornir_script in "${HOME}"/scripts/TEM*; do' \
+    '      for _nornir_script in "${HOME}"/scripts/TEM* "${HOME}"/scripts/CMP*; do' \
     '        [[ -e "${_nornir_script}" && -x "${_nornir_script}" ]] || continue' \
     '        echo "  $(basename "${_nornir_script}")"' \
     '      done' \
