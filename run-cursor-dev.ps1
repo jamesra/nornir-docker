@@ -48,7 +48,8 @@ See $exampleRel and nornir-docker/README.md
 
 if (Test-Path -LiteralPath $envFile) {
     $raw = Get-Content -LiteralPath $envFile -Raw -ErrorAction SilentlyContinue
-    if ($raw -match 'NORNIR_TESTDATA_HOST\s*=\s*/home/youruser/nornir-testdata') {
+    # (?m)^ anchors on each line, so commented example lines (# NORNIR_TESTDATA_HOST=...) don't count.
+    if ($raw -match '(?m)^[ \t]*NORNIR_TESTDATA_HOST\s*=\s*/home/youruser/nornir-testdata') {
         Write-Warning "NORNIR_TESTDATA_HOST in nornir-docker/.env still looks like the placeholder. Update it to your real WSL2 path."
     }
 }
