@@ -5,7 +5,7 @@
 .DESCRIPTION
   Runs docker compose -f compose.dashboard.yaml for the fixed project name
   ``nornir-dashboard`` (stable volumes/networks across cwd). Loads
-  nornir-dashboard.run.env (legacy name dashboard.run.env) from Run\nornir-dashboard
+  nornir-dashboard.run.env from Run\nornir-dashboard
   when present and passes it to compose. NORNIR_DASHBOARD_BIND_HOST and
   NORNIR_DASHBOARD_HOST_PORT (defaults 127.0.0.1 and 80) set the published
   address; the health probe and printed URL use the same values.
@@ -76,17 +76,13 @@ if (-not $Down) {
 $ComposeProject = 'nornir-dashboard'
 
 $runDir = Join-Path (Join-Path $DockerUserRoot 'Run') 'nornir-dashboard'
-# Canonical <stack>.run.env name; dashboard.run.env is the legacy name.
 $runEnv = Join-Path $runDir 'nornir-dashboard.run.env'
-if (-not (Test-Path -LiteralPath $runEnv)) {
-    $runEnv = Join-Path $runDir 'dashboard.run.env'
-}
 if (Test-Path -LiteralPath $runEnv) {
     Import-NornirDotEnvFile -Path $runEnv
     Write-Host "Loaded env: $runEnv"
 }
 else {
-    Write-Host "No dashboard.run.env at $runEnv (using compose defaults / process env)"
+    Write-Host "No nornir-dashboard.run.env at $runEnv (using compose defaults / process env)"
 }
 
 $envFiles = @()

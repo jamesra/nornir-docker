@@ -209,7 +209,7 @@ if ($Stacks -contains 'nornir-build') {
     New-Dir (Join-DockerHostPath $net 'net-mounts')
     New-Dir (Join-DockerHostPath $net 'secrets' 'net-creds') -Private
     Copy-IfMissing (Join-DockerHostPath $RepoRoot 'nornir-docker/dev/example.nas-mounts.tsv') (Join-DockerHostPath $net 'net-mounts' 'nas-mounts.tsv')
-    Copy-IfMissing (Join-DockerHostPath $RepoRoot 'nornir-docker/example.nornir-net-mounts.run.env') (Join-DockerHostPath $net '.run.nornir-net-mounts.env')
+    Copy-IfMissing (Join-DockerHostPath $RepoRoot 'nornir-docker/example.nornir-net-mounts.run.env') (Join-DockerHostPath $net 'nornir-net-mounts.run.env')
     Copy-IfMissing (Join-DockerHostPath $examples 'example.net-creds.cred') (Join-DockerHostPath $net 'secrets' 'net-creds' 'storage.cred') -Private
 }
 

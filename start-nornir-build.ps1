@@ -316,13 +316,13 @@ if ($env:NORNIR_MQTT_ENABLE) {
 
 # Path-B net mounts (appliance: shared nornir-net-mounts only - not programmer testdata/volumes)
 if (-not $SkipNetMounts) {
-    $netEnvOnly = @(Join-Path $netMountsRoot '.run.nornir-net-mounts.env')
+    $netEnvOnly = @(Join-Path $netMountsRoot 'nornir-net-mounts.run.env')
     $resolved = Get-NornirNetMountsHostPaths -EnvPaths $netEnvOnly -DockerUserRoot $DockerUserRoot
     if (-not $resolved) {
         Write-Error @"
 Path-B CIFS required but host mount dirs were not resolved.
 Expected under $netMountsRoot (net-mounts + secrets\net-creds), or set
-NORNIR_NET_MOUNTS_DIR_HOST / NORNIR_NET_CREDS_DIR_HOST in .run.nornir-net-mounts.env.
+NORNIR_NET_MOUNTS_DIR_HOST / NORNIR_NET_CREDS_DIR_HOST in nornir-net-mounts.run.env.
 "@
     }
     $netMountsDir = $resolved.MountsDir

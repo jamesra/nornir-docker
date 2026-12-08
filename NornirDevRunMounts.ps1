@@ -63,7 +63,7 @@ function Get-NornirDevRunEnvFilePaths {
         [string]$DockerUserRoot = ''
     )
     $DockerUserRoot = Get-NornirDockerUserRoot -DockerUserRoot $DockerUserRoot
-    $netMountsEnv = Join-Path (Join-Path (Join-Path $DockerUserRoot 'Run') 'nornir-net-mounts') '.run.nornir-net-mounts.env'
+    $netMountsEnv = Join-Path (Join-Path (Join-Path $DockerUserRoot 'Run') 'nornir-net-mounts') 'nornir-net-mounts.run.env'
     $legacyDevEnv = Join-Path (Join-Path (Join-Path $DockerUserRoot 'Run') 'nornir-dev') '.run.nornir-dev.env'
     $fallback = Join-Path (Join-Path $ScriptsRepoRoot 'nornir-docker') '.env'
     return @($netMountsEnv, $legacyDevEnv, $fallback)
@@ -493,7 +493,7 @@ function Assert-NornirNetMountHostPathsReady {
 Host mount paths are not ready for docker bind mounts:
 $($issues -join [Environment]::NewLine)
 
-Example .run.nornir-net-mounts.env (WSL UNC - exact distro name from wsl -l -v):
+Example nornir-net-mounts.run.env (WSL UNC - exact distro name from wsl -l -v):
   NORNIR_NET_MOUNTS_DIR_HOST=\\wsl.localhost\Ubuntu\mnt\c\Docker\Run\nornir-net-mounts\net-mounts
   NORNIR_NET_CREDS_DIR_HOST=\\wsl.localhost\Ubuntu\mnt\c\Docker\Run\nornir-net-mounts\secrets\net-creds
 
