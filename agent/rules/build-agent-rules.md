@@ -2,6 +2,19 @@
 
 These apply to every agent session that runs Nornir builds in a build container. They were written on srv (Build2) and apply to any build host; host-specific facts (paths, stack commands, hardware, known issues) are in `host-scripts/srv-host-facts.md`, not here.
 
+## Principles (James, 2026-12-08)
+
+Use the pipeline the way it was designed. Don't fear it: build agents have tended to make backups, copies and extra
+verification passes that cost more than the mistakes they guard against.
+
+- **The raw data is kept.** Any mistake in derived data (filters, pyramids, stos, assemblies, the mosaics of
+  unannotated sections) is undone by a re-import or a re-run of the owning stage.
+- **The Grid `.mosaic` of an annotated section is the only truly irreplaceable per-section data.** Rule 3 protects
+  it; the pre-build backup (rule 7) exists for it and the other metadata, not for tiles or images.
+- **I/O costs most, then computation.** Prefer re-running a stage on the volume over copying sections to scratch to
+  try something; compute what you need while the data is already in memory; don't add read passes to check
+  outputs a re-run would fix.
+
 ## Rules
 
 1. **Permission.** Run builds when they are part of a request, never on your own initiative.
