@@ -130,6 +130,15 @@ RUN chmod +x /tmp/install-monorepo-editables.sh \
 # Optional repro corpus mount point when run with a /data bind (INPUT_NORNIR_DATA).
 RUN mkdir -p /data
 
+# Every Python process drops the CIFS mount capabilities (SYS_ADMIN, DAC_READ_SEARCH) as it starts: `docker exec`
+# processes, which run every build, get the container's full set back (see nornir_drop_mount_caps.py).
+COPY nornir-docker/nornir_drop_mount_caps.py nornir-docker/nornir_drop_mount_caps.pth /tmp/caps/
+RUN site_packages="$(/opt/venv/bin/python -I -c 'import site; print(site.getsitepackages()[0])')" \
+    && sed -i 's/\r$//' /tmp/caps/* \
+    && mv /tmp/caps/nornir_drop_mount_caps.py /tmp/caps/nornir_drop_mount_caps.pth "$site_packages/" \
+    && rmdir /tmp/caps \
+    && /opt/venv/bin/python -c 'import nornir_drop_mount_caps'
+
 COPY nornir-docker/mount-network-shares.sh /usr/local/bin/mount-network-shares.sh
 COPY nornir-docker/drop-sys-admin-after-mounts.sh /usr/local/bin/drop-sys-admin-after-mounts.sh
 COPY nornir-docker/prod-entry.sh /usr/local/bin/prod-entry.sh
