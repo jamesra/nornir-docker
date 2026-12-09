@@ -11,9 +11,12 @@ name: nornir-dashboard
 # then open http://127.0.0.1/ (port 80; NORNIR_DASHBOARD_BIND_HOST and
 # NORNIR_DASHBOARD_HOST_PORT change the published address)
 #
-# Point builds at the shared broker:
-#   export NORNIR_MQTT_HOST=<this-host-or-mosquitto>
-#   export NORNIR_MQTT_PORT=1883
+# Builds on this host reach the broker as mosquitto:1883 on this project's default network,
+# nornir-dashboard_default. start-nornir-build.ps1 joins it and creates it when the stack is not up yet, so
+# either side can start first. Compose then uses the network it did not create, with the warning
+# "a network with name nornir-dashboard_default exists but was not created by compose", and `down` leaves it
+# in place (as it does whenever a build container is still attached). Builds on other hosts set
+# NORNIR_MQTT_HOST=<this host>, which needs NORNIR_MQTT_BIND_HOST widened plus a firewall rule.
 
 services:
   mosquitto:

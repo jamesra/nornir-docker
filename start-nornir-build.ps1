@@ -280,27 +280,19 @@ $null = New-Item -ItemType Directory -Force -Path $projectsDir
 [void]$runArgs.Add('-v')
 [void]$runArgs.Add("${projectsDir}:/projects")
 
-# MQTT: join the co-located dashboard network when it exists. This works on Linux, where the
-# broker binds 127.0.0.1 and is unreachable via host-gateway. Otherwise use host.docker.internal.
-$mqttNetwork = if ($env:NORNIR_MQTT_NETWORK) { $env:NORNIR_MQTT_NETWORK } else { 'nornir-dashboard_default' }
+# MQTT: by default publish to the co-located dashboard's broker as mosquitto on its compose network
+# (NORNIR_MQTT_NETWORK, default nornir-dashboard_default). Add-NornirDockerMqttRunArgs creates that network when
+# the dashboard has not started yet, so either can start first; the dashboard stack attaches to it, and the
+# publisher reconnects once the broker is up. host.docker.internal is no fallback: on Linux the broker's host port
+# binds 127.0.0.1, which host-gateway does not reach. A broker elsewhere: set NORNIR_MQTT_HOST (host.docker.internal
+# still resolves, see --add-host below).
 if (-not $env:NORNIR_MQTT_HOST) {
-    & docker network inspect $mqttNetwork 1>$null 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        $env:NORNIR_MQTT_HOST = 'mosquitto'
-        [void]$runArgs.Add('--network')
-        [void]$runArgs.Add($mqttNetwork)
-    }
-    else {
-        $env:NORNIR_MQTT_HOST = 'host.docker.internal'
-    }
+    $env:NORNIR_MQTT_HOST = 'mosquitto'
 }
 if (-not $env:NORNIR_MQTT_PORT) {
     $env:NORNIR_MQTT_PORT = '1883'
 }
-[void]$runArgs.Add('-e')
-[void]$runArgs.Add("NORNIR_MQTT_HOST=$($env:NORNIR_MQTT_HOST)")
-[void]$runArgs.Add('-e')
-[void]$runArgs.Add("NORNIR_MQTT_PORT=$($env:NORNIR_MQTT_PORT)")
+Add-NornirDockerMqttRunArgs -RunArgs $runArgs
 if ($env:NORNIR_MQTT_ENABLE) {
     [void]$runArgs.Add('-e')
     [void]$runArgs.Add("NORNIR_MQTT_ENABLE=$($env:NORNIR_MQTT_ENABLE)")

@@ -14,14 +14,16 @@ on it.
     stopped, so don't branch on it. `exec` always adds `-it`, so from an agent shell use
     `docker exec <container> bash -c '...'` instead.
   - Use `bash -c`, never `bash -lc`: a login shell resets PATH and loses `/root/scripts` and `/opt/venv/bin`.
-  - Start `nornir-dashboard` first.
+  - `nornir-dashboard` and `nornir-build` start in either order (nornir-docker launcher fix, 2026-12-08: it
+    creates `nornir-dashboard_default` when missing).
 - Build dashboard: http://10.226.68.253/ (container port 80; `NORNIR_DASHBOARD_BIND_HOST`/`NORNIR_DASHBOARD_HOST_PORT` in the dashboard run.env; `stack` HealthUrl uses them). No `NORNIR_DASHBOARD_TOKEN`: James removed it and would use the identity
   server for auth if it's ever needed, so don't regenerate the token. (2026-11-01)
 - MQTT broker: the dashboard stack's Mosquitto (`nornir-dashboard-mosquitto-1`), on loopback only
   (`127.0.0.1:1883`). Only the dashboard is on the LAN (James). `nornir-build.run.env` sets
   `NORNIR_MQTT_HOST=mosquitto` and `NORNIR_DOCKER_EXTRA_ARGS=--network nornir-dashboard_default`, because
-  the launcher's automatic network join fell back to `host.docker.internal`. So `stack nornir-dashboard up`
-  must run before the build container is created. `mosquitto.connectomes.pitt.edu` is NXDOMAIN. The snap
+  the launcher's automatic network join fell back to `host.docker.internal` (2026-11-01). Since the 2026-12-08
+  launcher fix those two lines are redundant but harmless: the launcher creates the network they name when it is
+  missing and adds no second `--network`. `mosquitto.connectomes.pitt.edu` is NXDOMAIN. The snap
   `mosquitto` is disabled because it held port 1883; don't re-enable it. (2026-11-01)
 - Layout root: `/srv/docker`. jamesan can write to `Work/` and `Logs/`, but not to `/srv` itself.
   - `Logs/nornir-build` appears in the container as `/var/log/nornir`.
