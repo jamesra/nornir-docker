@@ -26,7 +26,7 @@ hypothesis==6.131.16
 paho-mqtt==2.1.0
 # Require 2.12+ so pip uses pydantic-core wheels with cp314 (avoid Rust backtrack to 2.11.x).
 pydantic>=2.12.0
-python-dotenv==1.1.0
+python-dotenv==1.2.2
 six==1.17.0
 sortedcontainers==2.4.0
 typing-inspection>=0.4.0
