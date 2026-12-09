@@ -200,13 +200,21 @@ try {
     }
     else {
         if ($Rebuild) {
-            $buildArgs = @('build', 'nornir-dashboard')
+            # --pull: rebuild on the current python:3.14-slim-bookworm (Debian and Python patches), not a cached copy.
+            $buildArgs = @('build', '--pull', 'nornir-dashboard')
             if ($NoCache) {
-                $buildArgs = @('build', '--no-cache', 'nornir-dashboard')
+                $buildArgs = @('build', '--pull', '--no-cache', 'nornir-dashboard')
                 Write-Host 'Rebuilding nornir-dashboard image (no cache)...'
             }
             else {
                 Write-Host 'Rebuilding nornir-dashboard image...'
+            }
+            # The image's org.opencontainers.image.revision label (compose.dashboard.yaml build.args).
+            $dashboardContext = if ($env:NORNIR_BUILDDASHBOARD_CONTEXT) { $env:NORNIR_BUILDDASHBOARD_CONTEXT } else { Join-Path $PSScriptRoot '..\nornir-builddashboard' }
+            $revision = (& git -C $dashboardContext rev-parse HEAD 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $revision) {
+                if (& git -C $dashboardContext status --porcelain --untracked-files=no 2>$null) { $revision = "$revision-dirty" }
+                $env:NORNIR_DASHBOARD_REVISION = $revision
             }
             $code = Invoke-DashboardCompose -ComposeArgs $buildArgs
             if ($code -ne 0) {

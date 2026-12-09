@@ -463,6 +463,12 @@ function Invoke-NornirDockerBuild {
     if ($NoCache) {
         $dockerBuildArgs += '--no-cache'
     }
+    # Pull the registry base image (python:3.14-bookworm) each build, so images carry its current Debian and Python
+    # patches instead of whatever copy the build host cached (1.7.47 shipped Python 3.14.6 and stale Debian packages).
+    # A Dockerfile built on a local nornir: image (cursor-worker) is not pulled: that tag is in no registry.
+    if (-not (Select-String -LiteralPath $Dockerfile -Pattern '^\s*(FROM\s+|ARG\s+BASE_IMAGE=)nornir:' -Quiet)) {
+        $dockerBuildArgs += '--pull'
+    }
     foreach ($k in ($merged.Keys | Sort-Object)) {
         $dockerBuildArgs += @('--build-arg', "$k=$($merged[$k])")
     }

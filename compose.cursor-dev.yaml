@@ -51,7 +51,7 @@ x-cursor-dev-app: &cursor-dev-app
       NORNIR_HEADLESS: 1
   image: nornir:dev-cursor-base
   # py-spy / strace / gdb need ptrace; Docker's default seccomp still blocks it without this.
-  # drop-sys-admin-after-mounts only removes SYS_ADMIN. If compose.net-mounts.override.yaml is
+  # drop-sys-admin-after-mounts removes only SYS_ADMIN and DAC_READ_SEARCH (SYS_PTRACE stays). If compose.net-mounts.override.yaml is
   # layered on, it replaces this entire cap_add / security_opt list — that override must
   # re-include SYS_PTRACE and seccomp:unconfined (see example.compose.net-mounts.override.yaml).
   cap_add:

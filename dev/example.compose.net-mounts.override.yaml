@@ -5,7 +5,7 @@
 # This grants CAP_SYS_ADMIN (required for the mount() syscall inside the container) and binds
 # the manifest + secrets dirs read-only. Both binds are fixed regardless of how many shares the
 # manifest lists, so adding/removing a share is a data change (edit nas-mounts.tsv), never a
-# compose/Dockerfile edit. After mounts succeed, cursor-dev-entry.sh drops CAP_SYS_ADMIN when
+# compose/Dockerfile edit. After mounts succeed, cursor-dev-entry.sh drops CAP_SYS_ADMIN and CAP_DAC_READ_SEARCH when
 # setpriv/capsh are available.
 #
 # Prerequisites (see https://nornir.github.io/deployment/nornir_build_appliance.html):
