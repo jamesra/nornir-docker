@@ -9,6 +9,9 @@
 # Copy nornir-docker/dev/example.cursor-dev.run.env to nornir-docker/.env and set NORNIR_TESTDATA_HOST
 # to a path on the WSL2 filesystem (see nornir-docker/README.md and docs/docker/cursor_dev.rst).
 #
+# The Compose project name defaults to this folder's name, so every checkout shares the named volumes. A
+# throwaway clone sets COMPOSE_PROJECT_NAME in its nornir-docker/.env (see the template) to keep its own.
+#
 # Optional repro corpus: set NORNIR_REPRO_DATA_HOST to a WSL/Linux path (mirrors Windows D:\Data); it is
 # mounted read-only at /data. Compose sets INPUT_NORNIR_DATA=/data inside the container. If unset, a
 # tiny placeholder under nornir-docker/dev/repro-data-mount-placeholder is mounted so compose still works.
