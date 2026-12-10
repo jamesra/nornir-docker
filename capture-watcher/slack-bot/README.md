@@ -43,3 +43,12 @@ No tokens or Slack user ids live in this repo. Ids come from `<state>/authorized
 
 When `authorized.json` changes, re-run step 4's access part by hand (edit `access.json`) and restart the session:
 the channel server reads `access.json` at start only.
+
+**Connected but no events** (log shows "Channel notifications registered", DMs get no 👀): check the Slack app
+against `slack-app-manifest.json` at api.slack.com/apps → the app:
+- *Socket Mode* on, and *Event Subscriptions* on with bot events `message.im`, `message.channels` (and
+  `message.groups` for a private channel), `app_mention`. Without these Slack sends nothing over the socket. After
+  adding events Slack asks to reinstall the app; do it, and restart the session if the bot token changed.
+- *App Home* → *Messages Tab* on, with "Allow users to send Slash commands and messages from the messages tab".
+- *Interactivity & Shortcuts* on (button clicks).
+- No other running process uses the same app-level token: Slack splits events between Socket Mode connections.

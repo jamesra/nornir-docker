@@ -8,7 +8,7 @@
 #
 # - Writes <state-root>/<bot>/mcp.json (this session alone loads the server: one Slack app per session, or Slack
 #   splits the app's events between connections) and passes
-#   --mcp-config <it> --dangerously-load-development-channels server:<bot> --remote-control <rc-name>.
+#   --name <rc-name> --mcp-config <it> --dangerously-load-development-channels server:<bot> --remote-control <rc-name>.
 # - The first start creates the session with --session-id; later starts --resume it (same id, same history).
 # - Claude Code shows "WARNING: Loading development channels" on every start. With --auto-accept (only with James's
 #   approval) a background watcher presses Enter once that dialog's text is on this tmux pane; without it, answer
@@ -67,5 +67,7 @@ fi
 
 cd "$dir"
 echo "$(date '+%F %T') starting $bot: claude ${session[*]} (channel server:$bot, rc '$rc')" >> "$state/launch.log"
-exec claude "${session[@]}" --mcp-config "$state/mcp.json" \
+# --name gives the session the same display name locally (what SendMessage/ListAgents on this host match) as
+# --remote-control does on claude.ai; without it the local name is derived from the folder (e.g. captures-bot-ac).
+exec claude "${session[@]}" --name "$rc" --mcp-config "$state/mcp.json" \
   --dangerously-load-development-channels "server:$bot" --remote-control "$rc" "${extra[@]}"
