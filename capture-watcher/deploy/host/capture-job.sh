@@ -1,5 +1,5 @@
 #!/bin/bash
-# One capture import, started by capture-runner.sh in tmux session "capture-<id>":
+# One capture import, started by capture-runner.sh in tmux session "capture-<sha1(id)[:12]>":
 #   capture-job.sh <id> <host log path>
 #   capture-job.sh --interrupted <id>      (write a result with exit -1 for a job lost to a host restart)
 # Waits for the build lock (one capture import at a time), then runs the request's "command" argv inside nornir-build
@@ -26,7 +26,7 @@ EOF
 }
 
 if [ "${1:-}" = "--interrupted" ]; then
-  id=$2; log=$(sed -n 2p "$STATE/runner/$id.started" 2>/dev/null)
+  id=$2; log=$(sed -n 2p "$STATE/runner/$id.launched" 2>/dev/null)
   result "$id" -1 "${log:-}" ""
   exit 0
 fi
@@ -43,6 +43,7 @@ exec 9>"$LOCK"
 echo "$(now) capture-job $id: waiting for the build lock" >>"$joblog"
 flock 9
 started=$(now)
+touch "$STATE/runner/$id.started"   # part A: status importing
 echo "$started capture-job $id: running: $cmd" >>"$joblog"
 docker exec nornir-build bash -c "set -o pipefail; NORNIR_RUN_ID=$(printf %q "$run_id") MAX_PYTHON_THREADS=$THREADS nice -n $NICE $cmd 2>&1 | tee -a $(printf %q "$inlog")"
 code=$?

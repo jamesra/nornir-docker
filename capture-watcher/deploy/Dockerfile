@@ -15,7 +15,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY pyproject.toml README.md /src/
 COPY capture_watcher /src/capture_watcher
-RUN pip install /src && rm -rf /src
+RUN pip install "/src[mqtt]" && rm -rf /src
 
 # compose.yaml sets user: to the host owner of Data/ and Work/ (uid 1000 on srv); this is the fallback.
 USER 1000:1000
