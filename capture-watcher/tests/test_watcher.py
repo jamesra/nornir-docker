@@ -139,7 +139,7 @@ def test_lab_miss_asks_then_org_answer(env: Env, needs_symlinks: None) -> None:
     assert rec["status"] == "needs_org"
     ev = env.outbox()[-1]
     assert ev["type"] == "needs_org" and ev["capture"] == "Core__c1"
-    assert ev["summary"] == "I don't recognize the lab, should I create a new lab or map it to an existing lab?"
+    assert ev["summary"] == "I don't recognize this lab. Is it a new one, or does it belong to a lab I already know?"
     assert [c["label"] for c in ev["choices"]] == ["Marc Lab", "New lab"]
     assert [json.loads(c["value"]) for c in ev["choices"]] == [["--org", "1"], ["--new-lab"]]
     poll(env)  # held: no repeat

@@ -33,7 +33,7 @@ EXACT_MATCH = "exact-match"
 AUTO_APPROVER = "capture-watcher:auto"
 NEW_LAB_LABEL = "New lab"
 #: James's wording (2026-12-10) for a lab that matches no organization.
-UNKNOWN_LAB_QUESTION = "I don't recognize the lab, should I create a new lab or map it to an existing lab?"
+UNKNOWN_LAB_QUESTION = "I don't recognize this lab. Is it a new one, or does it belong to a lab I already know?"
 NEW_VOLUME_LABEL = "New volume"
 
 
