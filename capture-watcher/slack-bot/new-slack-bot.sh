@@ -6,7 +6,8 @@
 #       --allow-file /srv/docker/Data/capture-watcher/authorized.json --dm-allow-file ~/.config/slack-bot/dm-allow.json \
 #       [--state-root ~/.claude/channels]
 #
-# Asks for the bot (xoxb-) and app-level (xapp-) tokens with hidden input, checks both with Slack, then writes
+# Asks for the bot (xoxb-) and app-level (xapp-) tokens with hidden input, checks both with Slack, then writes the
+# two files below. If .env already exists it is kept (no tokens asked) and only access.json is (re)written:
 #   <state-root>/<name>/.env          SLACK_BOT_TOKEN, SLACK_APP_TOKEN   (mode 600, folder 700)
 #   <state-root>/<name>/access.json   each --channel delivers every message (requireMention false) from the
 #                                     --allow-file users; DMs and permission-prompt approvals from --dm-allow-file only.
@@ -23,7 +24,7 @@ while [ $# -gt 0 ]; do
     --allow-file) allow_file="$2"; shift 2 ;;
     --dm-allow-file) dm_file="$2"; shift 2 ;;
     --state-root) root="$2"; shift 2 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -36,13 +37,16 @@ for f in "$allow_file" "$dm_file"; do
 done
 
 dir="$root/$name"
-[ -e "$dir/.env" ] && { echo "$dir/.env already exists. Edit it by hand instead." >&2; exit 1; }
 
-read_token() {   # $1 prompt, $2 prefix
+read_token() {   # $1 label, $2 prefix
   local t
-  read -r -s -p "$1: " t; echo >&2
-  t="$(printf '%s' "$t" | tr -d '[:space:]')"
-  [[ "$t" == "$2"* ]] || { echo "That token does not start with $2" >&2; exit 1; }
+  printf '\e[?2004l' >&2   # bracketed paste off, so a paste arrives without ESC[200~ ... ESC[201~
+  read -r -s -p "$1 ($2...): " t; echo >&2
+  t="${t//$'\e[200~'/}"; t="${t//$'\e[201~'/}"
+  t="$(printf '%s' "$t" | LC_ALL=C tr -cd '[:graph:]')"   # drop whitespace and any other non-printable byte
+  [ -n "$t" ] || { echo "$1: nothing was read." >&2; exit 1; }
+  [[ "$t" == "$2"* ]] ||
+    { echo "$1: the value read (${#t} characters) does not start with $2. Copy the token again from the Slack app page." >&2; exit 1; }
   printf '%s' "$t"
 }
 
@@ -53,25 +57,34 @@ slack_api() {    # $1 method, $2 token; prints the JSON reply
 
 json_field() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get(sys.argv[1]) or "")' "$1"; }
 
-bot="$(read_token 'Bot User OAuth Token (xoxb-...)' xoxb-)"
-app="$(read_token 'App-level token (xapp-...)' xapp-)"
+check() {        # $1 method, $2 token, $3 label; prints the JSON reply
+  local r
+  r="$(slack_api "$1" "$2")"
+  [ "$(printf '%s' "$r" | json_field ok)" = "True" ] ||
+    { echo "$3: Slack $1 failed: $(printf '%s' "$r" | json_field error)" >&2; exit 1; }
+  printf '%s' "$r"
+}
 
-auth="$(slack_api auth.test "$bot")"
-[ "$(printf '%s' "$auth" | json_field ok)" = "True" ] ||
-  { echo "Slack auth.test failed: $(printf '%s' "$auth" | json_field error)" >&2; exit 1; }
-conn="$(slack_api apps.connections.open "$app")"
-[ "$(printf '%s' "$conn" | json_field ok)" = "True" ] ||
-  { echo "Slack apps.connections.open failed: $(printf '%s' "$conn" | json_field error)" >&2; exit 1; }
+umask 077
+if [ -e "$dir/.env" ]; then
+  # Keep the existing tokens; only (re)write access.json. Rotate tokens by editing .env by hand.
+  echo "$dir/.env exists: keeping it (no tokens asked). Writing access.json only."
+  bot="$(sed -n 's/^SLACK_BOT_TOKEN=//p' "$dir/.env")"
+  auth="$(check auth.test "$bot" 'Bot token in .env')"
+else
+  bot="$(read_token 'Bot User OAuth Token' xoxb-)"
+  app="$(read_token 'App-level token' xapp-)"
+  auth="$(check auth.test "$bot" 'Bot token')"
+  check apps.connections.open "$app" 'App-level token' >/dev/null
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  printf 'SLACK_BOT_TOKEN=%s\nSLACK_APP_TOKEN=%s\n' "$bot" "$app" > "$dir/.env"
+  chmod 600 "$dir/.env"
+fi
+unset bot app
 user="$(printf '%s' "$auth" | json_field user)"
 user_id="$(printf '%s' "$auth" | json_field user_id)"
 echo "Tokens OK: bot $user (user ID $user_id), team $(printf '%s' "$auth" | json_field team_id)."
-
-umask 077
-mkdir -p "$dir"
-chmod 700 "$dir"
-printf 'SLACK_BOT_TOKEN=%s\nSLACK_APP_TOKEN=%s\n' "$bot" "$app" > "$dir/.env"
-chmod 600 "$dir/.env"
-unset bot app
 
 python3 - "$dir/access.json" "$allow_file" "$dm_file" "${channels[@]}" <<'EOF'
 import json, re, sys
@@ -98,7 +111,7 @@ with open(path, "w", encoding="utf-8") as f:
 EOF
 chmod 600 "$dir/access.json"
 
-echo "Wrote $dir/.env and $dir/access.json."
+echo "Wrote $dir/access.json (.env: $dir/.env)."
 echo
 echo "Still to do:"
 echo "  1. Invite the bot to its channel(s) in Slack (/invite @$user)."
