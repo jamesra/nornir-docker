@@ -27,6 +27,9 @@ HELD = ("needs_org", "needs_volume")
 TERMINAL = ("ignored", "excluded", "failed", "done")
 RESOLVING = ("complete", *HELD)
 EXACT_MATCH = "exact-match"
+#: approvedBySlackUserId for a volume created with no Slack answer (a known lab with no volume yet; James: existing
+#: labs need no approval). Identity refuses it on organizational units, which always need a person's approval.
+AUTO_APPROVER = "capture-watcher:auto"
 NEW_LAB_LABEL = "New lab"
 NEW_VOLUME_LABEL = "New volume"
 
@@ -612,12 +615,16 @@ class Watcher:
             self._fail(rec, f"import exit {code}, log {result.get('log')}")
 
     def _approver(self, rec: Capture) -> str:
-        """The Slack user who approved this capture's target: the answer's --by, else the lab map entry's ``by``."""
+        """The Slack user who approved this capture's target: the answer's --by, else the lab map entry's ``by``.
+
+        A lab mapped by exact name match had no person approve it, so the volume is created as ``AUTO_APPROVER``.
+        """
         by = (rec.get("override") or {}).get("by")
         if by:
             return str(by)
         entry = self._map_lookup(rec.get("lab") or "") or {}
-        return str(entry.get("by") or EXACT_MATCH)
+        entry_by = entry.get("by")
+        return str(entry_by) if entry_by and entry_by != EXACT_MATCH else AUTO_APPROVER
 
     def _register(self, rec: Capture) -> None:
         """Register a new volume once its VikingXML URL answers 200; an existing volume needs no Identity write."""

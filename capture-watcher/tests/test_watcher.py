@@ -399,7 +399,7 @@ def test_registration(env: Env, needs_symlinks: None, status: int, final: str) -
     poll(env)
     rec = env.rec("Marc__c1")
     assert rec["status"] == final
-    assert env.identity.calls[0][1]["approvedBySlackUserId"] == "exact-match"
+    assert env.identity.calls[0][1]["approvedBySlackUserId"] == "capture-watcher:auto"
     assert env.outbox()[-1]["type"] == ("done" if final == "done" else "failed")
     if final == "done":
         assert [h["status"] for h in rec["history"]][-2:] == ["registered", "done"]
