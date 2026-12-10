@@ -1,4 +1,4 @@
-"""The watcher's state folder: capture records, lab map, exclude and authorized lists, outbox, answers, jobs."""
+"""The watcher's state folder: capture records, lab map, exclude list, outbox, answers, jobs."""
 
 import os
 from pathlib import Path
@@ -85,13 +85,6 @@ class StateStore:
             write_json_atomic(path, [])
             return []
         return [str(x) for x in data]
-
-    def load_authorized(self) -> set[str]:
-        """Slack user ids allowed to answer; a JSON list, or an object keyed by user id."""
-        data = read_json(self.root / "authorized.json", []) or []
-        if isinstance(data, dict):
-            return {str(k) for k in data}
-        return {str(x) for x in data}
 
     # --- outbox --------------------------------------------------------------
     def next_seq(self) -> int:

@@ -21,7 +21,7 @@ capture-watcher [--config FILE] answer <id> --by <slack user_id>
 ```
 
 `python -m capture_watcher ...` is the same. `run` and `poll-once` take `<state>/watcher.lock`, so two watchers can't
-run at once. `answer` refuses a `--by` not in `<state>/authorized.json` (exit 3), an unknown capture (4), and any option
+run at once. `answer` refuses a `--by` that isn't a Slack user id (exit 3; who may answer is the bot's channel check), an unknown capture (4), and any option
 combination other than the forms above (2). It writes `<state>/answers/<id>.json`; the next poll applies and deletes it.
 
 ## Configuration
@@ -67,7 +67,6 @@ and a host is set; otherwise they are skipped silently.
 | `captures/<id>.json` | watcher | one record per capture (plan: "Capture id and state"); `asked_at` = last time a hold was asked |
 | `lab_map.json` | watcher | Investigator → organization (`by` = Slack user id or `exact-match`) |
 | `exclude.json` | people | volume dirs or names never imported into; created empty |
-| `authorized.json` | people | Slack user ids allowed to answer (a list, or an object keyed by id) |
 | `answers/<id>.json` | answer CLI | pending answer; deleted once applied |
 | `outbox/<seq>-<id>.json` | watcher | Slack events (`arrived`, `needs_org`, `needs_volume`, `queued`, `done`, `failed`) |
 | `jobs/<id>.json`, `jobs/<id>.result.json` | watcher, runner | job request and result |

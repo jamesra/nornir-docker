@@ -132,7 +132,6 @@ def test_map_hit_runs_without_hold(env: Env, needs_symlinks: None) -> None:
 def test_lab_miss_asks_then_org_answer(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(2, "MarcVol")])
     env.identity.add_org(2, "Test Lab", allowed=False)
-    env.authorize("U1")
     env.capture("Core/c1", meta={"Investigator": "Bryan"})
     poll(env, 2)
     rec = env.rec("Core__c1")
@@ -153,7 +152,6 @@ def test_lab_miss_asks_then_org_answer(env: Env, needs_symlinks: None) -> None:
 
 def test_lab_correction_answer_maps_original(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(2, "MarcVol")])
-    env.authorize("U1")
     env.capture("Core/c1", meta={"Investigator": "Mrac"})
     poll(env, 2)
     answer(env, "Core__c1", "--lab", "Marc")
@@ -173,7 +171,6 @@ def test_no_investigator_asks(env: Env) -> None:
 # ------------------------------------------------------------------ new lab
 def test_new_lab_creates_org_and_volume(env: Env, needs_symlinks: None) -> None:
     env.identity.org_body = {"owner": "invited"}
-    env.authorize("U1")
     env.capture("Core/c1", meta={"Investigator": "Zed"})
     poll(env, 2)
     answer(env, "Core__c1", "--new-lab", "Zed Lab", "--owner-email", "zed@example.org", "--storage", "3")
@@ -201,7 +198,6 @@ def test_new_lab_creates_org_and_volume(env: Env, needs_symlinks: None) -> None:
 def test_new_lab_unknown_owner_asks_again(env: Env) -> None:
     env.identity.org_status = 422
     env.identity.org_body = {"error": "unknown_owner"}
-    env.authorize("U1")
     env.capture("Core/c1", meta={"Investigator": "Zed"})
     poll(env, 2)
     answer(env, "Core__c1", "--new-lab", "Zed", "--owner-email", "nobody@example.org")
@@ -217,7 +213,6 @@ def test_new_lab_unknown_owner_asks_again(env: Env) -> None:
 
 def test_new_lab_conflict_fails(env: Env) -> None:
     env.identity.org_status = 409
-    env.authorize("U1")
     env.capture("Core/c1", meta={"Investigator": "Zed"})
     poll(env, 2)
     answer(env, "Core__c1", "--new-lab", "Zed", "--owner-email", "z@example.org")
@@ -228,7 +223,6 @@ def test_new_lab_conflict_fails(env: Env) -> None:
 
 def test_new_lab_created_by_hand_is_used(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(4, "Zed Lab")
-    env.authorize("U1")
     env.capture("Core/c1", meta={"Investigator": "Z."})
     poll(env, 2)
     answer(env, "Core__c1", "--new-lab", "Zed", "--owner-email", "z@example.org")
@@ -263,7 +257,6 @@ def test_zero_volumes_makes_new_volume_on_default_storage(env: Env, needs_symlin
 def test_many_volumes_asks_every_time(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(1, "Marc", volumes=[vol_entry(3, "A", 1), vol_entry(3, "B", 2)])
     env.volume_data(env.storage(3) / "B", [1, 2, 40])
-    env.authorize("U1")
     env.capture("Marc/c1", meta=MARC)
     poll(env, 2)
     assert env.rec("Marc__c1")["status"] == "needs_volume"
@@ -286,7 +279,6 @@ def test_many_volumes_asks_every_time(env: Env, needs_symlinks: None) -> None:
 
 def test_new_volume_answer(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(1, "Marc", volumes=[vol_entry(3, "A", 1), vol_entry(3, "B", 2)])
-    env.authorize("U1")
     env.capture("Marc/c1", meta=MARC)
     poll(env, 2)
     answer(env, "Marc__c1", "--new-volume", "Marc 2027")
@@ -298,7 +290,6 @@ def test_new_volume_answer(env: Env, needs_symlinks: None) -> None:
 def test_taken_section_answer_asks_again(env: Env) -> None:
     env.identity.add_org(1, "Marc", volumes=[vol_entry(3, "A", 1), vol_entry(3, "B", 2)])
     env.volume_data(env.storage(3) / "A", [1, 2])
-    env.authorize("U1")
     env.capture("Marc/c1", meta=MARC)
     poll(env, 2)
     answer(env, "Marc__c1", "--volume", "A", "--section", "2")
@@ -461,7 +452,6 @@ def test_restart_repeats_nothing(env: Env, needs_symlinks: None) -> None:
 
 def test_answer_for_unheld_capture_is_ignored(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
-    env.authorize("U1")
     env.capture("Marc/c1", meta=MARC)
     poll(env, 2)
     answer(env, "Marc__c1", "--org", "1")

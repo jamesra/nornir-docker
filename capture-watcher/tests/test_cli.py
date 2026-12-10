@@ -32,13 +32,18 @@ def _cli(env: Env, *argv: str) -> int:
 def held(env: Env) -> Env:
     env.capture("Core/c1", meta={"Investigator": "X"})
     env.watcher().poll_once()
-    env.authorize("U1")
     return env
 
 
-def test_unauthorized_by_is_refused(held: Env) -> None:
-    assert _cli(held, "answer", "Core__c1", "--by", "U9", "--org", "1") == EXIT_UNAUTHORIZED
+def test_by_must_be_a_slack_user_id(held: Env) -> None:
+    assert _cli(held, "answer", "Core__c1", "--by", "becca", "--org", "1") == EXIT_UNAUTHORIZED
     assert not held.store.answer_path("Core__c1").exists()
+
+
+def test_any_slack_user_may_answer(held: Env) -> None:
+    """The bot checks channel membership (James, 2026-12-10); the watcher keeps no list."""
+    assert _cli(held, "answer", "Core__c1", "--by", "U9GH5B3XX", "--org", "1") == 0
+    assert held.store.answer_path("Core__c1").exists()
 
 
 def test_unknown_capture(held: Env) -> None:

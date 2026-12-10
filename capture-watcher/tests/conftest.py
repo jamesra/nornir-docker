@@ -154,10 +154,6 @@ class Env:
             f'<?xml version="1.0"?>\n<Volume xmlns="urn:nornir" Name="v">\n{body}</Volume>\n', encoding="utf-8"
         )
 
-    def authorize(self, *users: str) -> None:
-        (self.config.state_path / "authorized.json").parent.mkdir(parents=True, exist_ok=True)
-        (self.config.state_path / "authorized.json").write_text(json.dumps(list(users)), encoding="utf-8")
-
     def result(self, cid: str, code: int) -> None:
         path = self.store.job_result_path(cid)
         path.write_text(json.dumps({"exit": code, "log": f"/logs/{cid}.log", "started": "s", "finished": "f"}))

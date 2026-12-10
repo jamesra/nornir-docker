@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+import re
 import sys
 import time
 from datetime import UTC, datetime
@@ -22,6 +23,8 @@ EXIT_USAGE = 2
 EXIT_UNAUTHORIZED = 3
 EXIT_UNKNOWN_CAPTURE = 4
 EXIT_LOCKED = 5
+#: A Slack user id (U… or W… for Enterprise Grid).
+SLACK_USER_ID = re.compile(r"[UW][A-Z0-9]+")
 
 
 class AnswerError(ValueError):
@@ -97,10 +100,14 @@ def answer_from_args(args: argparse.Namespace, now: datetime) -> dict[str, Any]:
 
 
 def cmd_answer(cfg: Config, args: argparse.Namespace) -> int:
-    """Check ``--by`` and the capture, then write ``answers/<id>.json`` for the next poll."""
+    """Check ``--by`` and the capture, then write ``answers/<id>.json`` for the next poll.
+
+    Who may answer is the bot's check (James, 2026-12-10: anyone in the captures channel); the watcher only records
+    ``--by``, so it must be a Slack user id.
+    """
     store = StateStore(cfg.state_path)
-    if args.by not in store.load_authorized():
-        print(f"refused: {args.by} is not on the authorized list", file=sys.stderr)
+    if not SLACK_USER_ID.fullmatch(args.by):
+        print("refused: --by is not a Slack user id", file=sys.stderr)
         return EXIT_UNAUTHORIZED
     rec = store.load_capture(args.id)
     if rec is None:
