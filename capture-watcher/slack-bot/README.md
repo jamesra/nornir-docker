@@ -28,7 +28,9 @@ No tokens or Slack user ids live in this repo. Ids come from `<state>/authorized
 4. James runs:
    `bash new-slack-bot.sh --name nornir-captures --channel <captures channel id> --allow-file /srv/docker/Data/capture-watcher/authorized.json --dm-allow-file ~/.config/slack-bot/dm-allow.json`
 5. Session folder: `mkdir -p ~/sessions/captures-bot`, copy `CLAUDE.md` there, and write `~/sessions/captures-bot/bot.env`:
-   `CAPTURES_CHANNEL=<channel id>`, `CAPTURE_STATE=/srv/docker/Data/capture-watcher`, `ANSWER_CMD=<host wrapper>`.
+   `CAPTURES_CHANNEL=<channel id>`, `CAPTURE_STATE=/srv/docker/Data/capture-watcher`, `ANSWER_CMD=/srv/src/nornir/nornir-docker/capture-watcher/deploy/host/capture-watcher-answer.sh`
+   (Build2: Host's wrapper; works while the capture-watcher container runs). Build2: Host sets
+   `CAPTURE_WATCHER_BOT_SESSION="Nornir Captures"` so watcher events reach this session.
 6. Launcher (Build2: Host): a tmux window `captures` running
    `bash <this folder>/start-slack-session.sh --bot nornir-captures --dir /home/jamesan/sessions/captures-bot --session-id <new uuid> --rc-name "Nornir Captures"`
    (add `--auto-accept` only with James's approval; without it, answer the "Loading development channels" dialog

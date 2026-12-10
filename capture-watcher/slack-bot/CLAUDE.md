@@ -13,7 +13,8 @@ Local settings, written at install time (not in git): `bot.env` beside this file
 
 ## What arrives in this session
 
-1. **Watcher events.** The runner forwards each `<state>/outbox/<seq>-<id>.json` file to this session. Its JSON is
+1. **Watcher events.** The host runner forwards each `<state>/outbox/<seq>-<id>.json` file to this session as a
+   message `capture-watcher event <file>: <json>`. The JSON is
    `{"type", "capture", "summary", "choices": [{"label", "value"}]}`.
 2. **Slack messages**, as `<channel source="nornir-captures" chat_id=... user_id=... ts=... thread_ts=...>` events:
    every message in the captures channel, button clicks (`[button click] "<label>" (value: <value>)`), and DMs
