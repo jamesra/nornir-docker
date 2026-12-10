@@ -34,7 +34,11 @@ No tokens or Slack user ids live in this repo. Ids come from `<state>/authorized
 6. Launcher (Build2: Host): a tmux window `captures` running
    `bash <this folder>/start-slack-session.sh --bot nornir-captures --dir /home/jamesan/sessions/captures-bot --session-id <new uuid> --rc-name "Nornir Captures"`
    (add `--auto-accept` only with James's approval; without it, answer the "Loading development channels" dialog
-   in the pane after each start).
+   in the pane after each start). The startup notice "server:nornir-captures · no MCP server configured with that
+   name" is expected and harmless: Claude Code's check for it reads only the settings scopes (user, project,
+   local, managed), not `--mcp-config`, and the channel works anyway (the Viking bots on Windows start the same way).
+   Don't add the server to a `.mcp.json` or `claude mcp add` to silence it: any other session started in that
+   folder would then open a second Socket Mode connection for the same app.
 7. Test: DM the bot (James) and drop a test event; the bot adds 👀 and posts.
 
 When `authorized.json` changes, re-run step 4's access part by hand (edit `access.json`) and restart the session:

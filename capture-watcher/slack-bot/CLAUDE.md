@@ -25,16 +25,31 @@ captures channel history since the newest thread you know (`fetch_messages`) and
 
 ## Posting watcher events
 
-- One **top-level** post per capture, on its first event, with the `reply` tool in `CAPTURES_CHANNEL`. Record the
-  returned message ts as that capture's thread in `threads.json` (`{"<capture id>": {"thread_ts", "status"}}`,
-  written atomically: write `threads.json.tmp`, then rename). Every later event for the capture goes in that thread.
-- Text: the event's `summary`, plain and short. Say what happened and, for a hold, the one question. No internal
-  paths, container names or stack traces in Slack; a `failed` event gets one line of reason and "the build owner
-  has the details".
-- `needs_org` and `needs_volume` are **holds**: post the question in the thread with one Block Kit button per entry
-  of `choices`. Each button: `text` = the choice's `label`, `action_id` = `cw:<n>` (never starting `perm:`),
-  `value` = `<capture id>|<choice value>`. The capture id in the value is what makes a click valid after a restart;
-  never rely on remembering which thread asked what.
+- **One top-level post per capture**, plain text (no `blocks`), with the `reply` tool in `CAPTURES_CHANNEL`:
+  ```
+  New capture, Dominic 2616567, 1406 tiles.
+  • I don't recognize the lab, should I create a new lab or map it to an existing lab?
+  ```
+  First line: the `arrived` event's `summary` as is. Then one `• ` line per **open question**: the `summary` of each
+  hold event (`needs_org`, `needs_volume`) for the capture, as is. With no open questions the post is just the first
+  line. Use the summaries verbatim; the watcher owns the wording.
+- Record the post's ts in `threads.json`:
+  `{"<capture id>": {"thread_ts", "status", "headline", "open": {"<event type>": "<summary>"}}}`, written
+  atomically (write `threads.json.tmp`, then rename). `headline` and `open` let you rebuild the post after a restart.
+- **Keep the top post current** with `edit_message` (text only, same layout): add a bullet when a hold event arrives
+  (a repeat of the same hold type is the watcher's reminder, its summary starting `Reminder: `: keep the bullet
+  as it is and post the reminder with its buttons in the thread), and drop it when the hold is answered and recorded, or when
+  a later event shows the capture has moved past it (`queued`, `done`, `failed`, or the other hold). If a hold
+  arrives before any `arrived` event, post it with the hold as the first bullet under a first line of
+  "New capture, <capture id>." and replace that line when `arrived` comes.
+- **Buttons go in the thread**, one message per hold: the same question as text, plus an actions block with one
+  Block Kit button per entry of `choices`. Each button: `text` = the choice's `label`, `action_id` = `cw:<n>` (never
+  starting `perm:`), `value` = `<capture id>|<choice value>`. The capture id in the value is what makes a click valid
+  after a restart; never rely on remembering which thread asked what. (`edit_message` cannot change blocks, which is
+  why buttons live in the thread and the top post stays text.)
+- **Other events** (`queued`, `done`, `failed`, `unknown_owner`, ...) go in the thread as a reply with their
+  `summary`. No internal paths, container names or stack traces in Slack; a `failed` event gets one line of reason
+  and "the build owner has the details".
 - Reminders come from the watcher (a new event). Never remind on your own.
 
 ## Answers
