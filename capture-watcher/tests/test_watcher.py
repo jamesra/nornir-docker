@@ -211,11 +211,37 @@ def test_new_lab_creates_org_and_volume(env: Env, needs_symlinks: None) -> None:
     poll(env)
     assert env.rec("Core__c1")["status"] == "done"
     assert env.identity.calls[1][1]["approvedBySlackUserId"] == "U1"
-    assert "owner invited" in env.outbox()[-1]["summary"]
+    assert "emailed an invitation to register" in env.outbox()[-1]["summary"]
     for p in [*env.store.outbox_dir.glob("*.json"), *env.store.captures_dir.glob("*.json")]:
         if p.parent.name == "outbox":
             assert "zed@example.org" not in p.read_text(encoding="utf-8")
     assert not list(env.store.answers_dir.glob("*.json"))  # the applied answer (with the email) is gone
+
+
+def test_new_lab_invalid_owner_email_asks_again(env: Env) -> None:
+    """With invites (Identity, 2026-12-10), only a malformed email is refused; the bot asks for another."""
+    env.identity.org_status = 422
+    env.identity.org_body = {"error": "invalid_owner_email"}
+    env.capture("Core/c1", meta={"Investigator": "Zed"})
+    poll(env, 2)
+    answer(env, "Core__c1", "--new-lab", "Zed", "--owner-email", "zed@example")
+    poll(env)
+    rec = env.rec("Core__c1")
+    assert rec["status"] == "needs_org" and "owner_email" not in rec["override"]
+    last = env.outbox()[-1]
+    assert "isn't a valid address" in last["summary"] and "zed@example" not in json.dumps(env.outbox())
+
+
+def test_new_lab_invite_email_failure_waits(env: Env) -> None:
+    env.capture("Core/c1", meta={"Investigator": "Zed"})
+    poll(env, 2)
+    env.identity.org_status = 502
+    env.identity.org_body = {"error": "invite_email_failed"}
+    answer(env, "Core__c1", "--new-lab", "Zed", "--owner-email", "zed@example.org")
+    poll(env)
+    rec = env.rec("Core__c1")
+    assert rec["status"] != "failed" and rec["override"].get("owner_email")  # kept: the same POST is retried
+    assert "waiting" in rec["history"][-1]["note"]
 
 
 def test_new_lab_unknown_owner_asks_again(env: Env) -> None:

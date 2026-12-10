@@ -31,7 +31,10 @@ F_VOL_DESCRIPTION = "description"
 F_APPROVED_BY = "approvedBySlackUserId"
 F_CREATED = "created"
 F_ERROR = "error"  # 422 body field holding e.g. "unknown_owner"
-UNKNOWN_OWNER = "unknown_owner"
+UNKNOWN_OWNER = "unknown_owner"  # before invites (Identity f663966de); kept for an older Identity
+INVALID_OWNER_EMAIL = (
+    "invalid_owner_email"  # with invites: an unknown email is invited, only a malformed one is refused
+)
 
 HTTP_TIMEOUT_S = 30.0
 TOKEN_MARGIN_S = 60.0

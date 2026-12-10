@@ -437,7 +437,10 @@ class Watcher:
         if result.status == 422:
             ov.pop("owner_email", None)
             reason = str(body.get(idn.F_ERROR) or "")
-            text = "the owner email has no Identity account" if reason == idn.UNKNOWN_OWNER else "Identity refused it"
+            text = {
+                idn.UNKNOWN_OWNER: "the owner email has no Identity account",
+                idn.INVALID_OWNER_EMAIL: "Identity says the owner email isn't a valid address",
+            }.get(reason, "Identity refused it")
             self._ask_org(rec, f"New lab {name}: {text}; which owner email should I use?", force=True)
             return None
         if result.status in (400, 409):
@@ -770,7 +773,9 @@ class Watcher:
         if volume.get("new"):
             parts.append(f"new volume {volume['url']}")
         owner = (rec.get("org") or {}).get("owner")
-        if owner:
+        if owner == "invited":
+            parts.append("the lab owner was emailed an invitation to register")
+        elif owner:
             parts.append(f"owner {owner}")
         self._set_status(rec, "done", "")
         self._emit(rec, "done", ", ".join(parts))
