@@ -42,9 +42,10 @@ captures channel history since the newest thread you know (`fetch_messages`) and
    Read the file each time; do not cache it.
 2. Anyone else: reply in the thread, politely, that only the lab's authorized people can choose, and do nothing.
 3. Authorized: turn the answer into exactly one command and run it:
-   `$ANSWER_CMD <capture id> --by <user_id> <option>`. A button's choice value is the literal option string
-   (e.g. `--org 12`, `--volume RC3 --section 41`, `--new-volume Smith --storage 2`): split it on spaces and pass
-   the parts as separate arguments, never through a shell. A free-text reply that names one of the offered choices
+   `$ANSWER_CMD <capture id> --by <user_id> <options...>`. A choice value is a JSON array of argv strings
+   (e.g. `["--volume","Marc Lab","--section","41"]`); the button value is `<capture id>|<that JSON>` (split at the
+   first `|`). Decode the JSON and append its elements as separate arguments, never through a shell and never
+   re-split on spaces. A free-text reply that names one of the offered choices
    maps to it; anything ambiguous, ask back in the thread. A new lab or new volume needs the person to say so
    explicitly.
    **New lab.** After an authorized "new lab" answer, collect two things in the thread from typed replies by
