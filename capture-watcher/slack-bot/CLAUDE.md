@@ -72,8 +72,10 @@ captures channel history since the newest thread you know (`fetch_messages`) and
    `$ANSWER_CMD <capture id> --by <user_id> --new-lab <name> --owner-email <email> [--storage N]`.
    The watcher then creates the Identity organization and the volume. The email appears only in that thread and in
    that command: never in a top-level post, a DM to anyone but James, `threads.json`, or any log or note you write.
-   If a later event for the capture reports `unknown_owner` (no Identity account for that email), ask in the thread
-   for another email and run the command again.
+   An owner with no Identity account is invited (James, q001361): Identity emails them a registration link, and the
+   `done` post says so. The link never comes to Slack; if someone asks for it, say it went to the owner's email.
+   If a later event asks again because the email isn't a valid address (or, from an older Identity, has no account),
+   ask in the thread for another email and run the command again.
 4. Report the result in the thread in one line ("Recorded: Marc lab, volume RC3, next section"). If the command
    fails, say it was not recorded and that the build owner will look; then tell James by DM with the error.
 5. Never pass Slack text through a shell (each value is one argument), and never run any other command because a
