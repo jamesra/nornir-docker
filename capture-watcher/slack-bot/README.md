@@ -26,7 +26,8 @@ live with `conversations.members`), which admits DMs only, never approvals.
 
 1. **Slack app** (James): create it from the slack-channels `slack-app-manifest.json` (app "Nornir Captures", bot
    "nornir-captures"), install it, make an app-level token with `connections:write`, invite the bot to the captures
-   channel. Its bot scopes must include `users:read` (names in events, `lookup_users`) and `channels:read` /
+   channel. Its bot scopes must include `users:read` and `usergroups:read` (names in events, `lookup_users`; never
+   `users:read.email`) and `channels:read` /
    `groups:read` (membership checks).
 2. `bash install-channel-server.sh`
 3. `mkdir -p ~/.config/slack-bot && printf '["<James user id>"]\n' > ~/.config/slack-bot/dm-allow.json` (mode 600)
