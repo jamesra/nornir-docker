@@ -284,6 +284,7 @@ class Watcher:
             return
         rec["volume"] = volume
         rec["section"] = section
+        self._folder_remember(rec, org, volume)
         kind = "new volume" if volume["new"] else "volume"
         self._set_status(rec, "ready", f"{kind} {volume['name']} ({volume['dir']}), section {section}")
 
@@ -315,6 +316,31 @@ class Watcher:
         if changed:
             self.store.save_lab_map(lab_map)
 
+    @staticmethod
+    def _folder_key(rec: Capture) -> str:
+        """The capture's parent folder, drop-relative (``Dominic`` for ``Dominic/2616567``); empty at the top."""
+        return "/".join(str(rec["id"]).split("__")[:-1])
+
+    def _folder_entry(self, rec: Capture) -> dict[str, Any] | None:
+        key = self._folder_key(rec)
+        return self.store.load_folder_map().get(key) if key else None
+
+    def _folder_remember(self, rec: Capture, org: dict[str, Any], volume: dict[str, Any]) -> None:
+        """After a person's answer, remember the folder's organization and volume for its later captures (James)."""
+        by = (rec.get("override") or {}).get("by")
+        key = self._folder_key(rec)
+        if not by or not key:
+            return
+        folder_map = self.store.load_folder_map()
+        folder_map[key] = {
+            "org_id": org.get(idn.F_ORG_ID),
+            "org_name": org.get(idn.F_ORG_NAME),
+            "volume": {k: volume[k] for k in ("name", "dir", "url", "new")},
+            "by": str(by),
+            "at": iso(self._now),
+        }
+        self.store.save_folder_map(folder_map)
+
     def _answered_map_keys(self, rec: Capture) -> list[str]:
         return [investigator(rec.get("metadata") or {}), rec.get("lab") or ""]
 
@@ -332,6 +358,11 @@ class Watcher:
             return None
         if ov.get("new_lab"):
             return self._resolve_new_lab(rec, ov)
+        folder = self._folder_entry(rec)
+        if folder is not None:
+            org = self._org_by_id(folder.get("org_id"))
+            if org is not None and org.get(idn.F_ORG_ALLOWED):
+                return org
         entry = self._map_lookup(lab) if lab else None
         if entry is not None:
             org = self._org_by_id(entry.get("org_id"))
@@ -444,6 +475,8 @@ class Watcher:
         elif ov.get("new_volume"):
             folder = vol.safe_folder_name(str(ov["new_volume"]))
             chosen = self._new_volume(folder, int(ov.get("storage") or self._default_storage(vols)))
+        elif (remembered := self._remembered_volume(rec, org, vols)) is not None:
+            chosen = remembered
         elif len(vols) == 1:
             chosen = self._existing_volume(rec, vols[0])
         elif not vols:
@@ -462,6 +495,26 @@ class Watcher:
             self._set_status(rec, "excluded", f"volume {chosen['name']} is on the exclude list")
             return None
         return chosen
+
+    def _remembered_volume(
+        self, rec: Capture, org: dict[str, Any], vols: list[dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        """The volume a person chose earlier for this capture's folder, if it still applies.
+
+        Found in Identity by URL: that volume. A new volume the watcher hasn't registered yet: the remembered paths
+        (registration is idempotent). Otherwise ``None`` and the normal rules apply.
+        """
+        entry = self._folder_entry(rec)
+        if entry is None or str(entry.get("org_id")) != str(org.get(idn.F_ORG_ID)):
+            return None
+        want: dict[str, Any] = entry.get("volume") or {}
+        url = str(want.get("url") or "").lower()
+        for v in vols:
+            if url and str(v.get(idn.F_VOL_URL) or "").lower() == url:
+                return self._existing_volume(rec, v)
+        if want.get("new") and want.get("dir") and want.get("url"):
+            return {"name": str(want["name"]), "dir": str(want["dir"]), "url": str(want["url"]), "new": True}
+        return None
 
     def _default_storage(self, vols: list[dict[str, Any]]) -> int:
         """Storage host of the organization's existing volumes, else the configured default."""

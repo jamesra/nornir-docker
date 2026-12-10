@@ -254,7 +254,7 @@ def test_zero_volumes_makes_new_volume_on_default_storage(env: Env, needs_symlin
     assert rec["section"] == 1
 
 
-def test_many_volumes_asks_every_time(env: Env, needs_symlinks: None) -> None:
+def test_many_volumes_asks_then_remembers_the_folder(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(1, "Marc", volumes=[vol_entry(3, "A", 1), vol_entry(3, "B", 2)])
     env.volume_data(env.storage(3) / "B", [1, 2, 40])
     env.capture("Marc/c1", meta=MARC)
@@ -270,11 +270,34 @@ def test_many_volumes_asks_every_time(env: Env, needs_symlinks: None) -> None:
     poll(env)
     rec = env.rec("Marc__c1")
     assert rec["status"] == "queued" and rec["volume"]["name"] == "B" and rec["section"] == 41
-    # a second capture asks again: nothing remembered
+    assert env.store.load_folder_map()["Marc"]["volume"]["name"] == "B"
+    # a later capture in the same folder goes to the remembered volume (James, 2026-12-10), next free section
     env.capture("Marc/c2", meta=MARC)
     poll(env, 2)
-    assert env.rec("Marc__c2")["status"] == "needs_volume"
-    assert json.loads(env.outbox()[-1]["choices"][1]["value"])[-1] == "42"  # c1 holds 41
+    rec2 = env.rec("Marc__c2")
+    assert rec2["status"] == "queued" and rec2["volume"]["name"] == "B" and rec2["section"] == 42  # c1 holds 41
+    # another folder of the same lab still asks
+    env.capture("Other/c3", meta=MARC)
+    poll(env, 2)
+    assert env.rec("Other__c3")["status"] == "needs_volume"
+
+
+def test_folder_answer_maps_org_and_new_volume(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(3, "A", 1), vol_entry(3, "B", 2)])
+    env.capture("Dominic/2616567", meta={"Investigator": "Dominic"})
+    poll(env, 2)
+    assert env.rec("Dominic__2616567")["status"] == "needs_org"
+    answer(env, "Dominic__2616567", "--org", "1")
+    poll(env)
+    answer(env, "Dominic__2616567", "--new-volume", "Dominic")
+    poll(env)
+    assert env.rec("Dominic__2616567")["status"] == "queued"
+    # the next capture in the folder: same organization and the not yet registered new volume, no question
+    env.capture("Dominic/2616568", meta={"Investigator": "Someone Else"})
+    poll(env, 2)
+    rec = env.rec("Dominic__2616568")
+    assert rec["status"] == "queued" and rec["org"]["id"] == 1
+    assert rec["volume"]["name"] == "Dominic" and rec["volume"]["new"] and rec["section"] == 2
 
 
 def test_new_volume_answer(env: Env, needs_symlinks: None) -> None:

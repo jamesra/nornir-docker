@@ -77,6 +77,13 @@ class StateStore:
     def save_lab_map(self, lab_map: dict[str, dict[str, Any]]) -> None:
         write_json_atomic(self.root / "lab_map.json", lab_map)
 
+    def load_folder_map(self) -> dict[str, dict[str, Any]]:
+        """Capture parent folder (drop-relative) -> the organization and volume a person chose for it."""
+        return read_json(self.root / "folder_map.json", {}) or {}
+
+    def save_folder_map(self, folder_map: dict[str, dict[str, Any]]) -> None:
+        write_json_atomic(self.root / "folder_map.json", folder_map)
+
     def load_exclude(self) -> list[str]:
         """Volume dirs or names never to import into; created empty on first use."""
         path = self.root / "exclude.json"

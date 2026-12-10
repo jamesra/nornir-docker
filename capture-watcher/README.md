@@ -66,6 +66,7 @@ and a host is set; otherwise they are skipped silently.
 |---|---|---|
 | `captures/<id>.json` | watcher | one record per capture (plan: "Capture id and state"); `asked_at` = last time a hold was asked |
 | `lab_map.json` | watcher | Investigator → organization (`by` = Slack user id or `exact-match`) |
+| `folder_map.json` | watcher | capture parent folder → organization and volume, from a person's answer; checked before the lab map |
 | `exclude.json` | people | volume dirs or names never imported into; created empty |
 | `answers/<id>.json` | answer CLI | pending answer; deleted once applied |
 | `outbox/<seq>-<id>.json` | watcher | Slack events (`arrived`, `needs_org`, `needs_volume`, `queued`, `done`, `failed`) |
