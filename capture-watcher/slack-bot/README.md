@@ -16,7 +16,9 @@ patches: `D:\src\git\slack-channels` on James's workstation; `claude-code-slack-
 | `claude-code-slack-channel.patch` | Local patch to the upstream server (`"*"` channel and bot fallbacks). |
 
 No tokens or Slack user ids live in this repo. Ids come from `<state>/authorized.json` (who may answer) and a local
-`~/.config/slack-bot/dm-allow.json` (who may DM the bot and approve its permission prompts: James).
+`~/.config/slack-bot/dm-allow.json` (who may approve the bot's permission prompts, and DM it: James). Members of the
+captures channel may also DM the bot: `access.json` lists the channel in `dmChannelMembers` (local patch 3; checked
+live with `conversations.members`), which admits DMs only, never approvals.
 
 ## Setup on srv (user jamesan)
 
@@ -41,8 +43,8 @@ No tokens or Slack user ids live in this repo. Ids come from `<state>/authorized
    folder would then open a second Socket Mode connection for the same app.
 7. Test: DM the bot (James) and drop a test event; the bot adds 👀 and posts.
 
-When `authorized.json` changes, re-run step 4's access part by hand (edit `access.json`) and restart the session:
-the channel server reads `access.json` at start only.
+When `authorized.json` changes, re-run step 4 (with `.env` in place it only rewrites `access.json`). The channel
+server re-reads `access.json` on every event, so no restart is needed.
 
 **Connected but no events** (log shows "Channel notifications registered", DMs get no 👀): check the Slack app
 against `slack-app-manifest.json` at api.slack.com/apps → the app:

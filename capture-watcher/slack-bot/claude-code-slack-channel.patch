@@ -1,8 +1,28 @@
 diff --git a/lib.ts b/lib.ts
-index 3684f7b..07be8cc 100644
+index 3684f7b..f1dbcb6 100644
 --- a/lib.ts
 +++ b/lib.ts
-@@ -1919,7 +1919,10 @@ function handleBotEvent(ev: Record<string, unknown>, opts: GateOptions): GateRes
+@@ -121,6 +121,9 @@ export interface PendingEntry {
+ export interface Access {
+   dmPolicy: DmPolicy
+   allowFrom: string[]
++  /** Local patch 3: channel ids whose current members may DM the bot (checked live with
++   *  conversations.members). This only widens DMs; `allowFrom` alone still approves permission prompts. */
++  dmChannelMembers?: string[]
+   channels: Record<string, ChannelPolicy>
+   pending: Record<string, PendingEntry>
+   ackReaction?: string
+@@ -1893,6 +1896,9 @@ export interface GateOptions {
+    *  the backstop). Absent (tests / no wiring) → no thread is engaged, so
+    *  `requireMention` behaves exactly as before. */
+   engagedThreads?: ReadonlySet<string>
++  /** Local patch 3: whether `user` is a current member of `channel` (for `access.dmChannelMembers`).
++   *  Absent (tests) → no DM is admitted through channel membership. */
++  isChannelMember?: (channel: string, user: string) => Promise<boolean>
+ }
+ 
+ /**
+@@ -1919,7 +1925,10 @@ function handleBotEvent(ev: Record<string, unknown>, opts: GateOptions): GateRes
    const channel = ev.channel as string
    const policy = getChannelPolicy(opts.access, channel)
    const botUser = ev.user as string | undefined
@@ -14,7 +34,22 @@ index 3684f7b..07be8cc 100644
      return { action: 'drop', dropReason: 'bot.not_allowlisted' }
    }
  
-@@ -2039,7 +2042,9 @@ async function handleDmEvent(ev: Record<string, unknown>, opts: GateOptions): Pr
+@@ -1998,6 +2007,14 @@ async function handleDmEvent(ev: Record<string, unknown>, opts: GateOptions): Pr
+   if (access.allowFrom.includes(userId)) {
+     return { action: 'deliver', access }
+   }
++  // Local patch 3: members of the listed channels may DM (not approve permission prompts).
++  if (access.dmPolicy !== 'disabled' && opts.isChannelMember && Array.isArray(access.dmChannelMembers)) {
++    for (const channel of access.dmChannelMembers) {
++      if (typeof channel === 'string' && (await opts.isChannelMember(channel, userId))) {
++        return { action: 'deliver', access }
++      }
++    }
++  }
+   if (access.dmPolicy === 'allowlist' || access.dmPolicy === 'disabled') {
+     return { action: 'drop', dropReason: 'dm.policy_closed' }
+   }
+@@ -2039,7 +2056,9 @@ async function handleDmEvent(ev: Record<string, unknown>, opts: GateOptions): Pr
  function handleChannelEvent(ev: Record<string, unknown>, opts: GateOptions): GateResult {
    const { access, botUserId } = opts
    const channel = ev.channel as string
@@ -25,3 +60,42 @@ index 3684f7b..07be8cc 100644
    if (!policy) return { action: 'drop', dropReason: 'channel.not_opted' }
  
    if (policy.allowFrom.length > 0 && !policy.allowFrom.includes(ev.user as string)) {
+diff --git a/server.ts b/server.ts
+index 92a7f50..a6c7403 100644
+--- a/server.ts
++++ b/server.ts
+@@ -798,9 +798,34 @@ async function gate(event: unknown): Promise<GateResult> {
+     // ccsc-apj.1 — engaged-thread set so a human can keep talking in a
+     // thread they already mentioned the bot in, without re-mentioning.
+     engagedThreads,
++    isChannelMember,
+   })
+ }
+ 
++// Local patch 3: live channel membership for access.dmChannelMembers, cached per channel for 5 minutes.
++// A failed lookup admits nobody (fail closed) and is retried on the next DM.
++const channelMembersCache = new Map<string, { members: Set<string>; at: number }>()
++const CHANNEL_MEMBERS_TTL_MS = 5 * 60 * 1000
++
++async function isChannelMember(channel: string, user: string): Promise<boolean> {
++  const hit = channelMembersCache.get(channel)
++  if (hit && Date.now() - hit.at < CHANNEL_MEMBERS_TTL_MS) return hit.members.has(user)
++  try {
++    const members = new Set<string>()
++    let cursor: string | undefined
++    do {
++      const res = await web.conversations.members({ channel, limit: 1000, cursor })
++      for (const m of res.members ?? []) members.add(m)
++      cursor = res.response_metadata?.next_cursor || undefined
++    } while (cursor)
++    channelMembersCache.set(channel, { members, at: Date.now() })
++    return members.has(user)
++  } catch (err) {
++    console.error('[slack] conversations.members failed for dmChannelMembers', channel, String(err))
++    return false
++  }
++}
++
+ // ---------------------------------------------------------------------------
+ // Resolve user display name
+ // ---------------------------------------------------------------------------

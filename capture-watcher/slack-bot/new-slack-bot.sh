@@ -10,7 +10,8 @@
 # two files below. If .env already exists it is kept (no tokens asked) and only access.json is (re)written:
 #   <state-root>/<name>/.env          SLACK_BOT_TOKEN, SLACK_APP_TOKEN   (mode 600, folder 700)
 #   <state-root>/<name>/access.json   each --channel delivers every message (requireMention false) from the
-#                                     --allow-file users; DMs and permission-prompt approvals from --dm-allow-file only.
+#                                     --allow-file users; DMs from those channels' members (dmChannelMembers) and
+#                                     from --dm-allow-file; permission-prompt approvals from --dm-allow-file only.
 # The two files hold Slack user ids, kept out of this (public) repo: a JSON list ["U..."], an object whose keys are
 # user ids, or {"authorized": [...]}. Tokens never appear on a command line (curl reads its auth header from stdin)
 # or in output.
@@ -102,6 +103,7 @@ def ids(f):
 access = {
     "dmPolicy": "allowlist",
     "allowFrom": ids(dm_file),
+    "dmChannelMembers": channels,
     "channels": {c: {"requireMention": False, "allowFrom": ids(allow_file)} for c in channels},
     "ackReaction": "eyes",
 }
