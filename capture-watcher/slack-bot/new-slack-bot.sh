@@ -3,26 +3,25 @@
 # Linux counterpart of New-SlackBot.ps1 (README "Add a bot", step 5).
 #
 #   new-slack-bot.sh --name nornir-captures --channel C0123456789 [--channel ...] \
-#       --allow-file /srv/docker/Data/capture-watcher/authorized.json --dm-allow-file ~/.config/slack-bot/dm-allow.json \
+#       --dm-allow-file ~/.config/slack-bot/dm-allow.json \
 #       [--state-root ~/.claude/channels]
 #
 # Asks for the bot (xoxb-) and app-level (xapp-) tokens with hidden input, checks both with Slack, then writes the
 # two files below. If .env already exists it is kept (no tokens asked) and only access.json is (re)written:
 #   <state-root>/<name>/.env          SLACK_BOT_TOKEN, SLACK_APP_TOKEN   (mode 600, folder 700)
-#   <state-root>/<name>/access.json   each --channel delivers every message (requireMention false) from the
-#                                     --allow-file users; DMs from those channels' members (dmChannelMembers) and
-#                                     from --dm-allow-file; permission-prompt approvals from --dm-allow-file only.
-# The two files hold Slack user ids, kept out of this (public) repo: a JSON list ["U..."], an object whose keys are
-# user ids, or {"authorized": [...]}. Tokens never appear on a command line (curl reads its auth header from stdin)
+#   <state-root>/<name>/access.json   each --channel delivers every message (requireMention false) and click from
+#                                     its current members (membersOnly); DMs from those members (dmChannelMembers)
+#                                     and the --dm-allow-file users; permission-prompt approvals from those users only.
+# --dm-allow-file holds Slack user ids, kept out of this (public) repo: a JSON list ["U..."], an object whose keys
+# are user ids, or {"authorized": [...]}. Tokens never appear on a command line (curl reads its auth header from stdin)
 # or in output.
 set -euo pipefail
 
-name="" ; channels=() ; allow_file="" ; dm_file="" ; root="$HOME/.claude/channels"
+name="" ; channels=() ; dm_file="""" ; root="$HOME/.claude/channels"
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) name="$2"; shift 2 ;;
     --channel) channels+=("$2"); shift 2 ;;
-    --allow-file) allow_file="$2"; shift 2 ;;
     --dm-allow-file) dm_file="$2"; shift 2 ;;
     --state-root) root="$2"; shift 2 ;;
     -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
@@ -33,9 +32,7 @@ done
 [ ${#channels[@]} -gt 0 ] || { echo "Give at least one --channel <C...> id" >&2; exit 2; }
 for c in "${channels[@]}"; do [[ "$c" =~ ^[CG][A-Z0-9]+$ ]] || { echo "Not a channel id: $c" >&2; exit 2; }; done
 for t in curl python3; do command -v "$t" >/dev/null || { echo "$t is required" >&2; exit 2; }; done
-for f in "$allow_file" "$dm_file"; do
-  [ -n "$f" ] && [ -r "$f" ] || { echo "--allow-file and --dm-allow-file must name readable files" >&2; exit 2; }
-done
+[ -n "$dm_file" ] && [ -r "$dm_file" ] || { echo "--dm-allow-file must name a readable file" >&2; exit 2; }
 
 dir="$root/$name"
 
@@ -87,9 +84,9 @@ user="$(printf '%s' "$auth" | json_field user)"
 user_id="$(printf '%s' "$auth" | json_field user_id)"
 echo "Tokens OK: bot $user (user ID $user_id), team $(printf '%s' "$auth" | json_field team_id)."
 
-python3 - "$dir/access.json" "$allow_file" "$dm_file" "${channels[@]}" <<'EOF'
+python3 - "$dir/access.json" "$dm_file" "${channels[@]}" <<'EOF'
 import json, re, sys
-path, allow_file, dm_file, *channels = sys.argv[1:]
+path, dm_file, *channels = sys.argv[1:]
 
 def ids(f):
     d = json.load(open(f, encoding="utf-8"))
@@ -104,7 +101,7 @@ access = {
     "dmPolicy": "allowlist",
     "allowFrom": ids(dm_file),
     "dmChannelMembers": channels,
-    "channels": {c: {"requireMention": False, "allowFrom": ids(allow_file)} for c in channels},
+    "channels": {c: {"requireMention": False, "allowFrom": [], "membersOnly": True} for c in channels},
     "ackReaction": "eyes",
 }
 with open(path, "w", encoding="utf-8") as f:

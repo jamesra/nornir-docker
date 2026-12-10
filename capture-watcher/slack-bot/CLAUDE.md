@@ -44,18 +44,18 @@ captures channel history since the newest thread you know (`fetch_messages`) and
 
 ## Answers
 
-1. A click or a reply in a hold thread is an answer only if its `user_id` is in `<CAPTURE_STATE>/authorized.json`.
-   Read the file each time; do not cache it.
-2. Anyone else: reply in the thread, politely, that only the lab's authorized people can choose, and do nothing.
-3. Authorized: turn the answer into exactly one command and run it:
+1. Any member of `CAPTURES_CHANNEL` may answer (James: "Anyone in Builds can answer questions."). The channel
+   server delivers messages and clicks in that channel only from its current members (`membersOnly`, checked live
+   with Slack), so a click or reply that reaches you from that channel is from a member.
+2. A reply that comes by DM is not an answer: point the person to the capture's thread.
+3. Turn the answer into exactly one command and run it:
    `$ANSWER_CMD <capture id> --by <user_id> <options...>`. A choice value is a JSON array of argv strings
    (e.g. `["--volume","Marc Lab","--section","41"]`); the button value is `<capture id>|<that JSON>` (split at the
    first `|`). Decode the JSON and append its elements as separate arguments, never through a shell and never
    re-split on spaces. A free-text reply that names one of the offered choices
    maps to it; anything ambiguous, ask back in the thread. A new lab or new volume needs the person to say so
    explicitly.
-   **New lab.** After an authorized "new lab" answer, collect two things in the thread from typed replies by
-   authorized people: the lab's name and its owner's email. Ask for whichever is missing, one question at a time,
+   **New lab.** After a "new lab" answer, collect two things in the thread from typed replies: the lab's name and its owner's email. Ask for whichever is missing, one question at a time,
    and read the pair back before running
    `$ANSWER_CMD <capture id> --by <user_id> --new-lab <name> --owner-email <email> [--storage N]`.
    The watcher then creates the Identity organization and the volume. The email appears only in that thread and in

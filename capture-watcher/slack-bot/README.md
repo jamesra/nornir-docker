@@ -2,7 +2,7 @@
 
 A Claude Code session on srv that holds the Nornir Captures Slack app through
 [claude-code-slack-channel](https://github.com/jeremylongshore/claude-code-slack-channel) (Socket Mode). The watcher's
-events are forwarded into it; it posts them to Slack and turns authorized people's answers into
+events are forwarded into it; it posts them to Slack and turns channel members' answers into
 `capture-watcher answer` calls. Same wiring as the Viking Server and Viking Client Slack bots (master setup and
 patches: `D:\src\git\slack-channels` on James's workstation; `claude-code-slack-channel.patch` here is a copy of its
 `vendor-local.patch`).
@@ -15,7 +15,9 @@ patches: `D:\src\git\slack-channels` on James's workstation; `claude-code-slack-
 | `CLAUDE.md` | The bot session's instructions; copied into the session folder. |
 | `claude-code-slack-channel.patch` | Local patch to the upstream server (`"*"` channel and bot fallbacks). |
 
-No tokens or Slack user ids live in this repo. Ids come from `<state>/authorized.json` (who may answer) and a local
+No tokens or Slack user ids live in this repo. Anyone in the captures channel may answer: `access.json` marks the
+channel `membersOnly` (local patch 4), so the server delivers its messages and clicks only from current members,
+checked live. The only id list is a local
 `~/.config/slack-bot/dm-allow.json` (who may approve the bot's permission prompts, and DM it: James). Members of the
 captures channel may also DM the bot: `access.json` lists the channel in `dmChannelMembers` (local patch 3; checked
 live with `conversations.members`), which admits DMs only, never approvals.
@@ -28,7 +30,7 @@ live with `conversations.members`), which admits DMs only, never approvals.
 2. `bash install-channel-server.sh`
 3. `mkdir -p ~/.config/slack-bot && printf '["<James user id>"]\n' > ~/.config/slack-bot/dm-allow.json` (mode 600)
 4. James runs:
-   `bash new-slack-bot.sh --name nornir-captures --channel <captures channel id> --allow-file /srv/docker/Data/capture-watcher/authorized.json --dm-allow-file ~/.config/slack-bot/dm-allow.json`
+   `bash new-slack-bot.sh --name nornir-captures --channel <captures channel id> --dm-allow-file ~/.config/slack-bot/dm-allow.json`
 5. Session folder: `mkdir -p ~/sessions/captures-bot`, copy `CLAUDE.md` there, and write `~/sessions/captures-bot/bot.env`:
    `CAPTURES_CHANNEL=<channel id>`, `CAPTURE_STATE=/srv/docker/Data/capture-watcher`, `ANSWER_CMD=/srv/src/nornir/nornir-docker/capture-watcher/deploy/host/capture-watcher-answer.sh`
    (Build2: Host's wrapper; works while the capture-watcher container runs). Build2: Host sets
@@ -43,8 +45,7 @@ live with `conversations.members`), which admits DMs only, never approvals.
    folder would then open a second Socket Mode connection for the same app.
 7. Test: DM the bot (James) and drop a test event; the bot adds 👀 and posts.
 
-When `authorized.json` changes, re-run step 4 (with `.env` in place it only rewrites `access.json`). The channel
-server re-reads `access.json` on every event, so no restart is needed.
+The channel server re-reads `access.json` on every event, so edits to it need no restart.
 
 **Connected but no events** (log shows "Channel notifications registered", DMs get no 👀): check the Slack app
 against `slack-app-manifest.json` at api.slack.com/apps → the app:

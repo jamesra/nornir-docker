@@ -1,8 +1,18 @@
 diff --git a/lib.ts b/lib.ts
-index 3684f7b..f1dbcb6 100644
+index 3684f7b..4db7af9 100644
 --- a/lib.ts
 +++ b/lib.ts
-@@ -121,6 +121,9 @@ export interface PendingEntry {
+@@ -72,6 +72,9 @@ export type AuditMode = 'off' | 'compact' | 'full'
+ export interface ChannelPolicy {
+   requireMention: boolean
+   allowFrom: string[]
++  /** Local patch 4: human messages and button clicks in this channel are delivered only from its current
++   *  members (live conversations.members check, as for `dmChannelMembers`), in addition to `allowFrom`. */
++  membersOnly?: boolean
+   /** Opt-in list of bot user IDs allowed to deliver messages in this channel.
+    *  Absent or empty = all bot messages dropped (default-safe). */
+   allowBotIds?: string[]
+@@ -121,6 +124,9 @@ export interface PendingEntry {
  export interface Access {
    dmPolicy: DmPolicy
    allowFrom: string[]
@@ -12,7 +22,15 @@ index 3684f7b..f1dbcb6 100644
    channels: Record<string, ChannelPolicy>
    pending: Record<string, PendingEntry>
    ackReaction?: string
-@@ -1893,6 +1896,9 @@ export interface GateOptions {
+@@ -184,6 +190,7 @@ export type GateDropReason =
+   // -- channel stage (handleChannelEvent) --
+   | 'channel.not_opted' // channel not opted in (no ChannelPolicy)
+   | 'channel.allowfrom_miss' // sender not in the channel's allowFrom
++  | 'channel.not_member' // local patch 4: membersOnly channel, sender not a current member
+   | 'channel.require_mention' // requireMention channel, no mention, thread not engaged (ccsc-apj.1)
+ 
+ export interface GateResult {
+@@ -1893,6 +1900,9 @@ export interface GateOptions {
     *  the backstop). Absent (tests / no wiring) → no thread is engaged, so
     *  `requireMention` behaves exactly as before. */
    engagedThreads?: ReadonlySet<string>
@@ -22,7 +40,7 @@ index 3684f7b..f1dbcb6 100644
  }
  
  /**
-@@ -1919,7 +1925,10 @@ function handleBotEvent(ev: Record<string, unknown>, opts: GateOptions): GateRes
+@@ -1919,7 +1929,10 @@ function handleBotEvent(ev: Record<string, unknown>, opts: GateOptions): GateRes
    const channel = ev.channel as string
    const policy = getChannelPolicy(opts.access, channel)
    const botUser = ev.user as string | undefined
@@ -34,7 +52,7 @@ index 3684f7b..f1dbcb6 100644
      return { action: 'drop', dropReason: 'bot.not_allowlisted' }
    }
  
-@@ -1998,6 +2007,14 @@ async function handleDmEvent(ev: Record<string, unknown>, opts: GateOptions): Pr
+@@ -1998,6 +2011,14 @@ async function handleDmEvent(ev: Record<string, unknown>, opts: GateOptions): Pr
    if (access.allowFrom.includes(userId)) {
      return { action: 'deliver', access }
    }
@@ -49,8 +67,12 @@ index 3684f7b..f1dbcb6 100644
    if (access.dmPolicy === 'allowlist' || access.dmPolicy === 'disabled') {
      return { action: 'drop', dropReason: 'dm.policy_closed' }
    }
-@@ -2039,7 +2056,9 @@ async function handleDmEvent(ev: Record<string, unknown>, opts: GateOptions): Pr
- function handleChannelEvent(ev: Record<string, unknown>, opts: GateOptions): GateResult {
+@@ -2036,16 +2057,24 @@ async function handleDmEvent(ev: Record<string, unknown>, opts: GateOptions): Pr
+  * Block 5 helper — channel opt-in check, allowFrom filter, and requireMention
+  * guard.
+  */
+-function handleChannelEvent(ev: Record<string, unknown>, opts: GateOptions): GateResult {
++async function handleChannelEvent(ev: Record<string, unknown>, opts: GateOptions): Promise<GateResult> {
    const { access, botUserId } = opts
    const channel = ev.channel as string
 -  const policy = getChannelPolicy(access, channel)
@@ -60,11 +82,31 @@ index 3684f7b..f1dbcb6 100644
    if (!policy) return { action: 'drop', dropReason: 'channel.not_opted' }
  
    if (policy.allowFrom.length > 0 && !policy.allowFrom.includes(ev.user as string)) {
+     return { action: 'drop', dropReason: 'channel.allowfrom_miss' }
+   }
+ 
++  // Local patch 4: membersOnly admits current channel members only (humans; peer bots are gated by allowBotIds).
++  if (policy.membersOnly && !ev.bot_id) {
++    const member = opts.isChannelMember ? await opts.isChannelMember(channel, ev.user as string) : false
++    if (!member) return { action: 'drop', dropReason: 'channel.not_member' }
++  }
++
+   if (policy.requireMention && !isMentioned(ev, botUserId)) {
+     // ccsc-apj.1 — thread-sticky engagement. Once a HUMAN has engaged a
+     // thread by mentioning the bot, subsequent human messages in that same
 diff --git a/server.ts b/server.ts
-index 92a7f50..a6c7403 100644
+index 92a7f50..0a319d6 100644
 --- a/server.ts
 +++ b/server.ts
-@@ -798,9 +798,34 @@ async function gate(event: unknown): Promise<GateResult> {
+@@ -41,6 +41,7 @@ import {
+   createConsumedClickStore,
+   type DeliveryObligation,
+   decideInteractionRoute,
++  type InteractionRoute,
+   decidePermissionRoute,
+   defaultAccess,
+   detectNewAllowFrom,
+@@ -798,9 +799,34 @@ async function gate(event: unknown): Promise<GateResult> {
      // ccsc-apj.1 — engaged-thread set so a human can keep talking in a
      // thread they already mentioned the bot in, without re-mentioning.
      engagedThreads,
@@ -99,3 +141,21 @@ index 92a7f50..a6c7403 100644
  // ---------------------------------------------------------------------------
  // Resolve user display name
  // ---------------------------------------------------------------------------
+@@ -3083,11 +3109,16 @@ async function handleButtonClick(body: any, action: any): Promise<void> {
+   const threadTs: string | undefined = (body.message?.thread_ts as string | undefined) || undefined
+ 
+   const access = getAccess()
+-  const route = decideInteractionRoute(
++  let route: InteractionRoute = decideInteractionRoute(
+     { actionType: String(action?.type ?? ''), userId, channelId, actionTs, messageTs, threadTs },
+     access,
+     engagedThreads,
+   )
++  // Local patch 4: a membersOnly channel takes clicks from its current members only.
++  const clickPolicy = getChannelPolicy(access, channelId)
++  if (route.action !== 'drop' && clickPolicy?.membersOnly && !(await isChannelMember(channelId, userId))) {
++    route = { action: 'drop', dropReason: 'channel.not_member' }
++  }
+   if (route.action === 'drop') {
+     journalWrite({
+       kind: 'gate.inbound.drop',
