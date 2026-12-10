@@ -57,6 +57,12 @@ def test_config_env_overrides_file(tmp_path: Path) -> None:
     assert cfg.state_dir == "/s" and cfg.poll_interval == 10.0 and cfg.drop_roots == ["/a", "/b"]
     assert cfg.default_storage == 3 and cfg.mqtt_port == 1884
     assert cfg.token_url == "https://id.example.org/connect/token"
+    assert cfg.scope == SCOPES == "identity.volumes.create identity.organizations.create"
+    assert load_config(None, {"VIKING_CAPTURE_WATCHER_SCOPE": "a b"}).scope == "a b"
+    assert load_config(None, {"VIKING_IDENTITY_URL": "https://i:5001/connect/token"}).token_url == (
+        "https://i:5001/connect/token"
+    )
+    assert load_config(None, {}).token_url == ""  # no built-in Identity host
     assert cfg.staging_root == Path("/w/capture-staging")
     assert load_config(None, {}).drop_roots == ["/dropbox/TEMXcopy"]
 

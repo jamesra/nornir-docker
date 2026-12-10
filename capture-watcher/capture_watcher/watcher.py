@@ -150,10 +150,20 @@ class Watcher:
                     case _:
                         return
             except (IdentityUnavailable, RetryLater) as e:
-                log.warning("capture %s waits: %s", rec["id"], e)
+                self._note_wait(rec, str(e))
                 return
             if rec["status"] == before or rec["status"] in TERMINAL:
                 return
+
+    def _note_wait(self, rec: Capture, reason: str) -> None:
+        """Log why a capture can't move, and record it in history once per distinct reason."""
+        log.warning("capture %s waits: %s", rec["id"], reason)
+        note = f"waiting: {reason}"
+        history = rec.setdefault("history", [])
+        if history and history[-1].get("note") == note:
+            return
+        history.append({"at": iso(self._now), "status": rec["status"], "note": note})
+        self.store.save_capture(rec)
 
     # ------------------------------------------------------------- transitions
     def _set_status(self, rec: Capture, status: str, note: str = "") -> None:
@@ -378,8 +388,9 @@ class Watcher:
             text = "the owner email has no Identity account" if reason == idn.UNKNOWN_OWNER else "Identity refused it"
             self._ask_org(rec, f"new lab {name}: {text}; answer --new-lab again with another email", force=True)
             return None
-        if result.status == 409:
-            self._fail(rec, f"Identity refused new lab {name} (409, name collision)")
+        if result.status in (400, 409):
+            detail = idn.error_text(result.body).replace(ov.get("owner_email") or "\0", "(owner)")
+            self._fail(rec, f"Identity refused new lab {name} ({result.status}): {detail}")
             return None
         raise IdentityUnavailable(f"POST organizationalUnits answered {result.status}")
 
@@ -631,12 +642,14 @@ class Watcher:
             self._finish(rec)
             return
         reasons = {
-            409: "the URL is registered under another organization",
+            400: "bad request",
+            409: "the URL or the volume name is already registered",
             403: "the organization is not allowed",
             422: "Identity could not fetch or parse the VikingXML",
         }
         if result.status in reasons:
-            self._fail(rec, f"registration refused ({result.status}): {reasons[result.status]}")
+            detail = idn.error_text(result.body)
+            self._fail(rec, f"registration refused ({result.status}, {reasons[result.status]}): {detail}")
             return
         raise IdentityUnavailable(f"POST volumes answered {result.status}")
 

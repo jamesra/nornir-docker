@@ -142,11 +142,9 @@ def cmd_status(cfg: Config, capture_id: str | None) -> int:
 
 def make_watcher(cfg: Config) -> Watcher:
     """A watcher with the Identity client (when configured) and the optional MQTT publisher."""
-    identity = None
-    if cfg.identity_url and cfg.identity_api_url:
-        identity = IdentityClient(cfg.token_url, cfg.identity_api_url, cfg.client_id, read_secret)
-    else:
-        log.warning("VIKING_IDENTITY_URL or VIKING_IDENTITY_API_URL not set: captures wait at the lab step")
+    if not (cfg.identity_url and cfg.identity_api_url):
+        log.warning("VIKING_IDENTITY_URL or VIKING_IDENTITY_API_URL is not set: captures wait at the lab step")
+    identity = IdentityClient(cfg.token_url, cfg.identity_api_url, cfg.client_id, read_secret, scope=cfg.scope)
     return Watcher(cfg, identity, publisher=TransitionPublisher(cfg.mqtt_host, cfg.mqtt_port))
 
 

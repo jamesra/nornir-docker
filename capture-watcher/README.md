@@ -39,12 +39,15 @@ first column), then these environment variables:
 | `identity_url` | `VIKING_IDENTITY_URL` (issuer base; token at `<base>/connect/token`) | none |
 | `identity_api_url` | `VIKING_IDENTITY_API_URL` (WebApi base) | none |
 | `client_id` | `VIKING_CAPTURE_WATCHER_CLIENT_ID` | `capture-watcher` |
+| `scope` | `VIKING_CAPTURE_WATCHER_SCOPE` | `identity.volumes.create identity.organizations.create` |
 | `mqtt_host`, `mqtt_port` | `NORNIR_MQTT_HOST`, `NORNIR_MQTT_PORT` | off, `1883` |
 | `storage_mount_pattern` | (file only) | `/storage{N}` |
 | `storage_url_pattern` | (file only) | `https://storage{N}.connectomes.pitt.edu` |
 
 The client secret is read from `VIKING_CAPTURE_WATCHER_CLIENT_SECRET` only when a token is requested; it and the token
-are never logged. Without the two Identity URLs the watcher still discovers captures and waits at the lab step.
+are never logged. Without the two Identity URLs the watcher keeps polling; captures wait at the lab step, and the
+reason ("VIKING_IDENTITY_API_URL is not set", "token request answered 401", ...) goes into their history once.
+Identity endpoint paths and field names are constants at the top of `capture_watcher/identity.py`.
 MQTT is best effort: transitions go to `nornir/capture/<id>` when `paho-mqtt` is installed (`pip install .[mqtt]`)
 and a host is set; otherwise they are skipped silently.
 

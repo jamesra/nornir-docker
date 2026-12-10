@@ -7,9 +7,12 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from capture_watcher.identity import SCOPES
+
 CONFIG_ENV = "CAPTURE_WATCHER_CONFIG"
 SECRET_ENV = "VIKING_CAPTURE_WATCHER_CLIENT_SECRET"
 TOKEN_PATH = "connect/token"
+DEFAULT_SCOPE = SCOPES
 
 # Config field -> environment variable (set by the deploy's compose file; env wins over the JSON file).
 ENV_NAMES: dict[str, str] = {
@@ -23,6 +26,7 @@ ENV_NAMES: dict[str, str] = {
     "identity_url": "VIKING_IDENTITY_URL",
     "identity_api_url": "VIKING_IDENTITY_API_URL",
     "client_id": "VIKING_CAPTURE_WATCHER_CLIENT_ID",
+    "scope": "VIKING_CAPTURE_WATCHER_SCOPE",
 }
 
 
@@ -48,6 +52,7 @@ class Config:
     identity_url: str = ""
     identity_api_url: str = ""
     client_id: str = "capture-watcher"
+    scope: str = DEFAULT_SCOPE
     mqtt_host: str = ""
     mqtt_port: int = 1883
 
@@ -62,8 +67,11 @@ class Config:
 
     @property
     def token_url(self) -> str:
-        """The client-credentials endpoint under the Identity issuer base URL."""
-        return f"{self.identity_url.rstrip('/')}/{TOKEN_PATH}" if self.identity_url else ""
+        """The client-credentials endpoint: ``identity_url`` itself if it ends in ``/connect/token``, else under it."""
+        base = self.identity_url.rstrip("/")
+        if not base or base.endswith("/" + TOKEN_PATH):
+            return base
+        return f"{base}/{TOKEN_PATH}"
 
 
 def _coerce(value: Any, current: Any) -> Any:

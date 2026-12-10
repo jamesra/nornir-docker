@@ -63,11 +63,22 @@ class IdentityApi(Protocol):
     def url_answers_200(self, url: str) -> bool: ...
 
 
-def _json_or_none(resp: requests.Response) -> Any:
+def error_text(body: Any, limit: int = 300) -> str:
+    """A short reason from an error body: ``error``, ``detail``, ``title`` or ``message``, else the body itself."""
+    if isinstance(body, dict):
+        parts = [str(body[k]) for k in (F_ERROR, "detail", "title", "message") if body.get(k)]
+        text = "; ".join(dict.fromkeys(parts)) if parts else str(body)
+    else:
+        text = "" if body is None else str(body)
+    return text[:limit]
+
+
+def _body(resp: requests.Response) -> Any:
+    """The parsed JSON body, else the body text (so error reasons survive), else ``None``."""
     try:
         return resp.json()
     except ValueError:
-        return None
+        return getattr(resp, "text", None) or None
 
 
 class IdentityClient:
@@ -76,6 +87,7 @@ class IdentityClient:
     token_url: str
     base_url: str
     client_id: str
+    scope: str
     _secret_reader: Any
     _session: requests.Session
     _token: str | None
@@ -88,11 +100,13 @@ class IdentityClient:
         client_id: str,
         secret_reader: Any,
         session: requests.Session | None = None,
+        scope: str = SCOPES,
     ) -> None:
         """``secret_reader`` is a callable returning the client secret; it is called only when a token is needed."""
         self.token_url = token_url
         self.base_url = base_url.rstrip("/")
         self.client_id = client_id
+        self.scope = scope
         self._secret_reader = secret_reader
         self._session = session or requests.Session()
         self._token = None
@@ -103,20 +117,25 @@ class IdentityClient:
         if self._token and time.monotonic() < self._token_expires:
             return self._token
         if not self.token_url:
-            raise IdentityUnavailable("token_url is not configured")
+            raise IdentityUnavailable("VIKING_IDENTITY_URL is not set")
         try:
             secret = self._secret_reader()
         except (OSError, ValueError) as e:
             raise IdentityUnavailable(f"no client secret: {e}") from None
-        data = {"grant_type": "client_credentials", "client_id": self.client_id, "client_secret": secret, "scope": SCOPES}
+        data = {
+            "grant_type": "client_credentials",
+            "client_id": self.client_id,
+            "client_secret": secret,
+            "scope": self.scope,
+        }
         try:
             resp = self._session.post(self.token_url, data=data, timeout=HTTP_TIMEOUT_S)
         except requests.RequestException as e:
             raise IdentityUnavailable(f"token request failed: {type(e).__name__}") from None
         if resp.status_code != 200:
-            raise IdentityUnavailable(f"token request answered {resp.status_code}")
-        body = _json_or_none(resp) or {}
-        token = body.get("access_token")
+            raise IdentityUnavailable(f"token request answered {resp.status_code} {error_text(_body(resp), 100)}")
+        body = _body(resp)
+        token = body.get("access_token") if isinstance(body, dict) else None
         if not token:
             raise IdentityUnavailable("token answer had no access_token")
         expires_in = float(body.get("expires_in", 300))
@@ -127,7 +146,7 @@ class IdentityClient:
     def _call(self, method: str, path: str, **kwargs: Any) -> ApiResult:
         """Call the WebApi with the bearer token; a 401 drops the cached token and retries once."""
         if not self.base_url:
-            raise IdentityUnavailable("webapi_base is not configured")
+            raise IdentityUnavailable("VIKING_IDENTITY_API_URL is not set")
         for attempt in range(2):
             headers = {"Authorization": f"Bearer {self._get_token()}"}
             try:
@@ -139,7 +158,7 @@ class IdentityClient:
             if resp.status_code == 401 and attempt == 0:
                 self._token = None
                 continue
-            return ApiResult(resp.status_code, _json_or_none(resp))
+            return ApiResult(resp.status_code, _body(resp))
         raise IdentityUnavailable(f"{method} {path}: unauthorized")  # pragma: no cover
 
     def list_org_units(self) -> list[dict[str, Any]]:

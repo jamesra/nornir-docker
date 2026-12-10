@@ -70,7 +70,9 @@ class FakeIdentity:
             ("volume", {"org": org_id, "name": name, "url": viking_xml_url, "approvedBySlackUserId": approved_by})
         )
         body = {"volumeId": 77, "annotationContextId": 5, "created": self.volume_status == 201}
-        return ApiResult(self.volume_status, body if self.volume_status in (200, 201) else {})
+        if self.volume_status in (200, 201):
+            return ApiResult(self.volume_status, body)
+        return ApiResult(self.volume_status, {"error": f"refused-{self.volume_status}"})
 
     def url_answers_200(self, url: str) -> bool:
         return url in self.served

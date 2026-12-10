@@ -383,7 +383,8 @@ def test_job_failure(env: Env, needs_symlinks: None) -> None:
 
 # -------------------------------------------------------------- registration
 @pytest.mark.parametrize(
-    ("status", "final"), [(201, "done"), (200, "done"), (409, "failed"), (422, "failed"), (403, "failed")]
+    ("status", "final"),
+    [(201, "done"), (200, "done"), (409, "failed"), (422, "failed"), (403, "failed"), (400, "failed")],
 )
 def test_registration(env: Env, needs_symlinks: None, status: int, final: str) -> None:
     env.identity.add_org(1, "Marc Lab")
@@ -402,6 +403,22 @@ def test_registration(env: Env, needs_symlinks: None, status: int, final: str) -
     assert env.outbox()[-1]["type"] == ("done" if final == "done" else "failed")
     if final == "done":
         assert [h["status"] for h in rec["history"]][-2:] == ["registered", "done"]
+    else:
+        assert f"refused-{status}" in env.outbox()[-1]["summary"]  # Identity's error text is surfaced
+
+
+def test_identity_down_waits_with_reason(env: Env) -> None:
+    from capture_watcher.identity import IdentityClient
+    from capture_watcher.watcher import Watcher
+
+    env.capture("Marc/c1", meta=MARC)
+    client = IdentityClient("", "", "capture-watcher", lambda: "unused")
+    for _ in range(3):
+        Watcher(env.config, client, clock=env.clock).poll_once()
+    rec = env.rec("Marc__c1")
+    assert rec["status"] == "complete"
+    notes = [h["note"] for h in rec["history"] if h["note"].startswith("waiting:")]
+    assert notes == ["waiting: VIKING_IDENTITY_API_URL is not set"]
 
 
 # --------------------------------------------------------------- reminders
