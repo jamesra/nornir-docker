@@ -21,7 +21,8 @@ from capture_watcher.state import Capture, StateStore
 
 log = logging.getLogger(__name__)
 
-IMPORT_SCRIPT = "TEMBuild-import.sh"
+#: The import wrapper as installed on PATH in nornir-build (/root/scripts; the .sh exists only in the source tree).
+IMPORT_SCRIPT = "TEMBuild-import"
 REMINDER_AFTER = timedelta(hours=24)
 HELD = ("needs_org", "needs_volume")
 TERMINAL = ("ignored", "excluded", "failed", "done")

@@ -348,7 +348,7 @@ def test_staging_symlinks_and_job_request(env: Env, needs_symlinks: None) -> Non
         "volume_dir": vdir,
         "staging_dir": str(stage_parent),
         "section": 1,
-        "command": ["TEMBuild-import.sh", vdir, str(stage_parent), "-Sections", "1"],
+        "command": ["TEMBuild-import", vdir, str(stage_parent), "-Sections", "1"],
     }
     assert list(folder.iterdir()) and all(not p.is_symlink() for p in folder.iterdir())  # drop folder untouched
 
