@@ -32,6 +32,8 @@ EXACT_MATCH = "exact-match"
 #: labs need no approval). Identity refuses it on organizational units, which always need a person's approval.
 AUTO_APPROVER = "capture-watcher:auto"
 NEW_LAB_LABEL = "New lab"
+#: James's wording (2026-12-10) for a lab that matches no organization.
+UNKNOWN_LAB_QUESTION = "I don't recognize the lab, should I create a new lab or map it to an existing lab?"
 NEW_VOLUME_LABEL = "New volume"
 
 
@@ -238,8 +240,8 @@ class Watcher:
             self.store.save_capture(rec)
 
     def _arrived_summary(self, rec: Capture) -> str:
-        lab = rec.get("lab") or "(no Investigator)"
-        return f"New capture {rec['id']}: {rec['tiles_listed']} tiles, Investigator {lab}"
+        """The top-level Slack line (James's wording): the capture's folders joined by spaces, and the tile count."""
+        return f"New capture, {rec['id'].replace('__', ' ')}, {rec['tiles_listed']} tiles."
 
     def _read_metadata(self, rec: Capture) -> None:
         name = Path(rec["idoc"]).stem
@@ -347,12 +349,12 @@ class Watcher:
                 self._map_add(self._answered_map_keys(rec), org, by)
             if org.get(idn.F_ORG_ALLOWED):
                 return org
-            self._ask_org(rec, f"organization {org.get(idn.F_ORG_NAME)} is not allowed for the watcher")
+            self._ask_org(rec, f"Which lab? {org.get(idn.F_ORG_NAME)} is not allowed for the watcher.")
             return None
-        why = "no Investigator in the metadata" if not lab else f"lab {lab} matches no organization"
         if len(matches) > 1:
-            why = f"lab {lab} matches {len(matches)} organizations"
-        self._ask_org(rec, why)
+            self._ask_org(rec, f"Which lab? {lab} matches {len(matches)} organizations.")
+        else:
+            self._ask_org(rec, UNKNOWN_LAB_QUESTION)
         return None
 
     def _resolve_new_lab(self, rec: Capture, ov: dict[str, Any]) -> dict[str, Any] | None:
@@ -364,7 +366,7 @@ class Watcher:
             self._map_add(self._answered_map_keys(rec), allowed[0], by)
             return allowed[0]
         if not ov.get("owner_email"):
-            self._ask_org(rec, f"waiting for Identity to allow new lab {name}")
+            self._ask_org(rec, f"Which lab? Waiting for Identity to allow new lab {name}.")
             return None
         if self.identity is None:
             raise IdentityUnavailable("Identity is not configured")
@@ -390,7 +392,7 @@ class Watcher:
             ov.pop("owner_email", None)
             reason = str(body.get(idn.F_ERROR) or "")
             text = "the owner email has no Identity account" if reason == idn.UNKNOWN_OWNER else "Identity refused it"
-            self._ask_org(rec, f"new lab {name}: {text}; answer --new-lab again with another email", force=True)
+            self._ask_org(rec, f"New lab {name}: {text}; which owner email should I use?", force=True)
             return None
         if result.status in (400, 409):
             detail = idn.error_text(result.body).replace(ov.get("owner_email") or "\0", "(owner)")
@@ -398,8 +400,11 @@ class Watcher:
             return None
         raise IdentityUnavailable(f"POST organizationalUnits answered {result.status}")
 
-    def _ask_org(self, rec: Capture, why: str, force: bool = False) -> None:
-        """Hold in ``needs_org`` with a choice per allowed organization plus "new lab"."""
+    def _ask_org(self, rec: Capture, question: str, force: bool = False) -> None:
+        """Hold in ``needs_org`` with a choice per allowed organization plus "new lab".
+
+        ``question`` is posted as is, one bullet under the capture's "New capture" line.
+        """
         choices = [
             {"label": str(o.get(idn.F_ORG_NAME)), "value": argv_value(["--org", str(o.get(idn.F_ORG_ID))])}
             for o in sorted(self._org_units(), key=lambda o: str(o.get(idn.F_ORG_NAME, "")).lower())
@@ -408,7 +413,7 @@ class Watcher:
         choices.append({"label": NEW_LAB_LABEL, "value": argv_value(["--new-lab"])})
         if force and rec["status"] == "needs_org":
             rec["asked_at"] = None
-        self._hold(rec, "needs_org", f"{rec['id']}: which lab? {why}", lambda: choices)
+        self._hold(rec, "needs_org", question, lambda: choices)
 
     def _existing_volume(self, rec: Capture, v: dict[str, Any]) -> dict[str, Any] | None:
         url = str(v.get(idn.F_VOL_URL) or "")
@@ -527,7 +532,7 @@ class Watcher:
 
         if force and rec["status"] == "needs_volume":
             rec["asked_at"] = None
-        self._hold(rec, "needs_volume", f"{rec['id']}: which volume? {why}", choices)
+        self._hold(rec, "needs_volume", f"Which volume? {why[:1].upper()}{why[1:]}.", choices)
 
     # ------------------------------------------------------------------ answers
     def _apply_answers(self) -> None:
