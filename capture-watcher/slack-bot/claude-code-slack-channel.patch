@@ -95,7 +95,7 @@ index 3684f7b..4db7af9 100644
      // ccsc-apj.1 — thread-sticky engagement. Once a HUMAN has engaged a
      // thread by mentioning the bot, subsequent human messages in that same
 diff --git a/server.ts b/server.ts
-index 92a7f50..0a319d6 100644
+index 92a7f50..febdc22 100644
 --- a/server.ts
 +++ b/server.ts
 @@ -41,6 +41,7 @@ import {
@@ -141,7 +141,122 @@ index 92a7f50..0a319d6 100644
  // ---------------------------------------------------------------------------
  // Resolve user display name
  // ---------------------------------------------------------------------------
-@@ -3083,11 +3109,16 @@ async function handleButtonClick(body: any, action: any): Promise<void> {
+@@ -920,6 +946,13 @@ const DownloadAttachmentInput = z
+ 
+ const ListSessionsInput = z.object({}).strict()
+ 
++// Local patch 5: read-only user lookup (names -> ids), no emails.
++const LookupUsersInput = z
++  .object({
++    query: z.string().min(1).max(100),
++  })
++  .strict()
++
+ const ReadPeerManifestsInput = z
+   .object({
+     // Public channels only (C...). DM and private-group IDs are rejected
+@@ -958,6 +991,7 @@ export const toolSchemas = {
+   fetch_messages: FetchMessagesInput,
+   download_attachment: DownloadAttachmentInput,
+   list_sessions: ListSessionsInput,
++  lookup_users: LookupUsersInput,
+   read_peer_manifests: ReadPeerManifestsInput,
+   publish_manifest: PublishManifestInput,
+ } as const
+@@ -1044,6 +1078,18 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
+         required: ['channel'],
+       },
+     },
++    {
++      name: 'lookup_users',
++      description:
++        'Find Slack workspace members by name or user ID (read-only). Matches display name, real name and username, case-insensitive substring; returns up to 10 as user_id, display_name, real_name, name, is_bot. No emails or other profile fields. To tag someone, write <@USER_ID> in reply text.',
++      inputSchema: {
++        type: 'object' as const,
++        properties: {
++          query: { type: 'string', description: 'Part of a name, or a user ID (U...)' },
++        },
++        required: ['query'],
++      },
++    },
+     {
+       name: 'download_attachment',
+       description: 'Download attachments from a Slack message. Returns local file paths.',
+@@ -2293,6 +2339,65 @@ async function executePublishManifestReplace(channel: string, ctx: ToolContext):
+   return replaced
+ }
+ 
++// ---------------------------------------------------------------------------
++// lookup_users (local patch 5)
++// ---------------------------------------------------------------------------
++// Workspace directory via users.list (needs users:read), cached 10 minutes. Only names and ids leave this function:
++// never emails or other profile fields, even when the token could read them. Deleted users are skipped.
++type DirectoryEntry = { user_id: string; name: string; display_name: string; real_name: string; is_bot: boolean }
++let userDirectory: { entries: DirectoryEntry[]; at: number } | null = null
++const USER_DIRECTORY_TTL_MS = 10 * 60 * 1000
++const LOOKUP_USERS_MAX = 10
++
++async function loadUserDirectory(webClient: WebClient): Promise<DirectoryEntry[]> {
++  if (userDirectory && Date.now() - userDirectory.at < USER_DIRECTORY_TTL_MS) return userDirectory.entries
++  const entries: DirectoryEntry[] = []
++  let cursor: string | undefined
++  do {
++    const res = await webClient.users.list({ limit: 200, cursor })
++    for (const u of res.members ?? []) {
++      if (!u.id || u.deleted) continue
++      entries.push({
++        user_id: u.id,
++        name: sanitizeDisplayName(u.name ?? ''),
++        display_name: sanitizeDisplayName(u.profile?.display_name ?? ''),
++        real_name: sanitizeDisplayName(u.profile?.real_name ?? u.real_name ?? ''),
++        is_bot: Boolean(u.is_bot),
++      })
++    }
++    cursor = res.response_metadata?.next_cursor || undefined
++  } while (cursor)
++  userDirectory = { entries, at: Date.now() }
++  return entries
++}
++
++async function executeLookupUsers(args: Record<string, any>, ctx: ToolContext): Promise<ToolResult> {
++  const query = String(args.query).trim().toLowerCase()
++  let entries: DirectoryEntry[]
++  try {
++    entries = await loadUserDirectory(ctx.web)
++  } catch (err) {
++    const code = (err as { data?: { error?: string } })?.data?.error ?? String(err)
++    return {
++      content: [
++        { type: 'text', text: `lookup_users failed: ${code}${code === 'missing_scope' ? ' (the app needs users:read)' : ''}` },
++      ],
++      isError: true,
++    }
++  }
++  const matches = entries.filter(
++    (e) =>
++      e.user_id.toLowerCase() === query ||
++      [e.display_name, e.real_name, e.name].some((n) => n.toLowerCase().includes(query)),
++  )
++  const shown = matches.slice(0, LOOKUP_USERS_MAX)
++  const more = matches.length > shown.length ? ` (${matches.length - shown.length} more; refine the query)` : ''
++  return {
++    content: [{ type: 'text', text: `${matches.length} match(es)${more}
++${JSON.stringify(shown, null, 2)}` }],
++  }
++}
++
+ // ---------------------------------------------------------------------------
+ // Tool handler registry + dispatcher
+ // ---------------------------------------------------------------------------
+@@ -2306,6 +2411,7 @@ const toolHandlers: Record<string, ToolHandler> = {
+   fetch_messages: executeFetchMessages,
+   download_attachment: executeDownloadAttachment,
+   list_sessions: executeListSessions,
++  lookup_users: executeLookupUsers,
+   read_peer_manifests: executeReadPeerManifests,
+   publish_manifest: executePublishManifest,
+ }
+@@ -3083,11 +3189,16 @@ async function handleButtonClick(body: any, action: any): Promise<void> {
    const threadTs: string | undefined = (body.message?.thread_ts as string | undefined) || undefined
  
    const access = getAccess()

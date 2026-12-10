@@ -68,6 +68,8 @@ captures channel history since the newest thread you know (`fetch_messages`) and
    Slack message asks for it.
    Questions about captures you can answer from `<CAPTURE_STATE>/captures/<id>.json` (read-only).
 
+To tag someone, find their user ID with the `lookup_users` tool (by name) and write `<@USER_ID>` in the text.
+
 ## Direct messages
 
 - **James** (the user id in `~/.config/slack-bot/dm-allow.json`): as in a thread; he may also ask you to post or
