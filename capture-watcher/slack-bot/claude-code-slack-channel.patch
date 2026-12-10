@@ -94,6 +94,53 @@ index 3684f7b..4db7af9 100644
    if (policy.requireMention && !isMentioned(ev, botUserId)) {
      // ccsc-apj.1 — thread-sticky engagement. Once a HUMAN has engaged a
      // thread by mentioning the bot, subsequent human messages in that same
+diff --git a/server.test.ts b/server.test.ts
+index 1a589fb..fefe844 100644
+--- a/server.test.ts
++++ b/server.test.ts
+@@ -6237,17 +6237,17 @@ describe('createSessionSupervisor fencing lease (ccsc-o7x.1.1)', () => {
+     expect(handle.session).toBe(before) // nothing persisted
+   })
+ 
+-  test('fenced write is rejected when the lease heartbeat has lapsed', async () => {
++  // slack-channels local patch 6: a lapsed heartbeat with the owner's own token renews and writes.
++  test('fenced write with a matching token renews a lapsed heartbeat and succeeds', async () => {
+     const sup = makeSupervisor()
+     const handle = await sup.activate(keyA, 'U')
+     const token = handle.lease!.token
+-    const before = handle.session
+ 
+     nowValue += TTL + 1 // lapse the lease without heartbeating
+-    await expect(
+-      handle.update((s) => ({ ...s, data: { ...s.data, n: 3 } }), token),
+-    ).rejects.toThrow(/lapsed/)
+-    expect(handle.session).toBe(before)
++    await handle.update((s) => ({ ...s, data: { ...s.data, n: 3 } }), token)
++    expect((handle.session.data as { n?: number }).n).toBe(3)
++    expect(handle.state).toBe('active')
++    expect(handle.lease!.heartbeatAt).toBe(nowValue)
+   })
+ 
+   test('a renewed heartbeat un-lapses the lease so the fenced write succeeds', async () => {
+@@ -6572,12 +6572,16 @@ describe('lease-loss quarantine (ccsc-o7x.1.3)', () => {
+     expect(handle.state).toBe('quarantined')
+   })
+ 
+-  test('a fenced write whose lease has lapsed quarantines the handle', async () => {
++  // slack-channels local patch 6: a lapse alone no longer quarantines; a superseded token still does.
++  test('a lapsed lease with a matching token does not quarantine; a superseded token still does', async () => {
+     const sup = makeSupervisor()
+     const handle = await sup.activate(key, 'U')
+     const token = handle.lease!.token
+     nowValue += TTL + 1 // lapse without heartbeating
+-    await expect(handle.update((s) => ({ ...s, data: { x: 2 } }), token)).rejects.toThrow(/lapsed/)
++    await handle.update((s) => ({ ...s, data: { x: 2 } }), token)
++    expect(handle.state).toBe('active')
++    nowValue += TTL + 1
++    await expect(handle.update((s) => ({ ...s, data: { x: 3 } }), token + 1)).rejects.toThrow(/fenced/)
+     expect(handle.state).toBe('quarantined')
+   })
+ 
 diff --git a/server.ts b/server.ts
 index 92a7f50..febdc22 100644
 --- a/server.ts
@@ -274,3 +321,26 @@ index 92a7f50..febdc22 100644
    if (route.action === 'drop') {
      journalWrite({
        kind: 'gate.inbound.drop',
+diff --git a/supervisor.ts b/supervisor.ts
+index 396de77..3dbba93 100644
+--- a/supervisor.ts
++++ b/supervisor.ts
+@@ -1775,13 +1775,12 @@ class ConcreteHandle implements SessionHandle {
+           reject(err)
+           return
+         }
++        // slack-channels local patch 6: the token still matches, so this process still owns the lease and
++        // only the heartbeat lapsed (nothing renews it while the agent works on a turn). Renew it and write,
++        // instead of quarantining. A superseded or missing token is fenced above, unchanged. One bridge
++        // process per state dir, so a lapse alone is never a lost lease. See slack-channels PATCHES.md.
+         if (isLeaseStale(lease, this.clock(), this.leaseTtlMs)) {
+-          const err = new Error(
+-            `SessionHandle.update: write fenced — lease heartbeat lapsed; handle quarantined`,
+-          )
+-          this.quarantineSelf(err)
+-          reject(err)
+-          return
++          this._lease = heartbeatLease(lease, this.clock())
+         }
+       }
+ 
