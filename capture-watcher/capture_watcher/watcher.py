@@ -183,8 +183,18 @@ class Watcher:
         if self.publisher is not None:
             self.publisher.publish(rec["id"], {"id": rec["id"], **entry})
 
-    def _emit(self, rec: Capture, etype: str, summary: str, choices: list[dict[str, str]] | None = None) -> None:
-        event = {"type": etype, "capture": rec["id"], "summary": summary, "choices": choices or []}
+    def _emit(
+        self,
+        rec: Capture,
+        etype: str,
+        summary: str,
+        choices: list[dict[str, str]] | None = None,
+        suggested: str | None = None,
+    ) -> None:
+        """Write a Slack event; ``suggested`` names the choice to offer as a Yes/No first (its label)."""
+        event: dict[str, Any] = {"type": etype, "capture": rec["id"], "summary": summary, "choices": choices or []}
+        if suggested is not None:
+            event["suggested"] = suggested
         self.store.write_event(event)
 
     def _fail(self, rec: Capture, reason: str) -> None:
@@ -192,7 +202,12 @@ class Watcher:
         self._emit(rec, "failed", f"{rec['id']}: failed: {reason}")
 
     def _hold(
-        self, rec: Capture, status: str, summary: str, choices: Callable[[], list[dict[str, str]]]
+        self,
+        rec: Capture,
+        status: str,
+        summary: str,
+        choices: Callable[[], list[dict[str, str]]],
+        suggested: str | None = None,
     ) -> None:
         """Hold a capture; ask on entering the hold, and again every 24 h while it stays held.
 
@@ -205,7 +220,7 @@ class Watcher:
         elif asked and self._now - parse_iso(asked) < REMINDER_AFTER:
             return
         prefix = "" if entering or not asked else "Reminder: "
-        self._emit(rec, status, prefix + summary, choices())
+        self._emit(rec, status, prefix + summary, choices(), suggested)
         rec["asked_at"] = iso(self._now)
         self.store.save_capture(rec)
 
@@ -469,7 +484,7 @@ class Watcher:
             want = " ".join(str(ov["volume"]).split()).lower()
             hits = [v for v in vols if " ".join(str(v.get(idn.F_VOL_NAME, "")).split()).lower() == want]
             if len(hits) != 1:
-                self._ask_volume(rec, org, vols, f"no single volume named {ov['volume']}", force=True)
+                self._ask_volume(rec, org, vols, f"Which volume? No single volume is named {ov['volume']}.", force=True)
                 return None
             chosen = self._existing_volume(rec, hits[0])
         elif ov.get("new_volume"):
@@ -477,6 +492,11 @@ class Watcher:
             chosen = self._new_volume(folder, int(ov.get("storage") or self._default_storage(vols)))
         elif (remembered := self._remembered_volume(rec, org, vols)) is not None:
             chosen = remembered
+        elif (match := self._folder_named_volume(rec, vols)) is not None:
+            # James 2026-12-10: a volume named like the capture's folder is confirmed with Yes/No, even if it is the
+            # lab's only volume; No shows every volume plus "New volume" (the bot's side).
+            self._ask_volume(rec, org, vols, f"Does this go in volume {match}?", suggested=match)
+            return None
         elif len(vols) == 1:
             chosen = self._existing_volume(rec, vols[0])
         elif not vols:
@@ -486,7 +506,7 @@ class Watcher:
                 return None
             chosen = self._new_volume(folder, int(ov.get("storage") or self.config.default_storage))
         else:
-            self._ask_volume(rec, org, vols, f"{org.get(idn.F_ORG_NAME)} has {len(vols)} volumes")
+            self._ask_volume(rec, org, vols, f"Which volume? {org.get(idn.F_ORG_NAME)} has {len(vols)} volumes.")
             return None
         if chosen is None:
             return None
@@ -556,19 +576,32 @@ class Watcher:
             if n in self._used_sections(rec, volume["dir"]):
                 org = self._org_by_id((rec.get("org") or {}).get("id")) or {}
                 vols = list(org.get(idn.F_ORG_VOLUMES) or [])
-                self._ask_volume(rec, org, vols, f"section {n} is already used in {volume['name']}", force=True)
+                self._ask_volume(
+                    rec, org, vols, f"Which volume? Section {n} is already used in {volume['name']}.", force=True
+                )
                 return None
             return n
         return self._next_free(rec, volume["dir"])
 
     def _ask_volume(
-        self, rec: Capture, org: dict[str, Any], vols: list[dict[str, Any]], why: str, force: bool = False
+        self,
+        rec: Capture,
+        org: dict[str, Any],
+        vols: list[dict[str, Any]],
+        question: str,
+        force: bool = False,
+        suggested: str | None = None,
     ) -> None:
-        """Hold in ``needs_volume``: a choice per volume (with its next free section) plus "new volume"."""
+        """Hold in ``needs_volume``: a choice per volume (with its next free section) plus "new volume".
+
+        ``suggested`` (a volume name) is listed first and named in the event, so the bot can ask Yes/No about it.
+        """
 
         def choices() -> list[dict[str, str]]:
             out: list[dict[str, str]] = []
-            for v in sorted(vols, key=lambda v: str(v.get(idn.F_VOL_NAME, "")).lower()):
+            for v in sorted(
+                vols, key=lambda v: (v.get(idn.F_VOL_NAME) != suggested, str(v.get(idn.F_VOL_NAME, "")).lower())
+            ):
                 name = str(v.get(idn.F_VOL_NAME))
                 vdir = vol.dir_from_url(
                     str(v.get(idn.F_VOL_URL) or ""), self.config.storage_url_pattern, self.config.storage_mount_pattern
@@ -578,14 +611,26 @@ class Watcher:
                     args += ["--section", str(self._next_free(rec, vdir))]
                 out.append({"label": name, "value": argv_value(args)})
             storage = self._default_storage(vols)
-            suggested = vol.lab_folder_name(str(org.get(idn.F_ORG_NAME) or "")) + "_" + self._now.strftime("%Y%m%d")
-            new_args = ["--new-volume", suggested, "--storage", str(storage)]
+            new_name = vol.lab_folder_name(str(org.get(idn.F_ORG_NAME) or "")) + "_" + self._now.strftime("%Y%m%d")
+            new_args = ["--new-volume", new_name, "--storage", str(storage)]
             out.append({"label": NEW_VOLUME_LABEL, "value": argv_value(new_args)})
             return out
 
         if force and rec["status"] == "needs_volume":
             rec["asked_at"] = None
-        self._hold(rec, "needs_volume", f"Which volume? {why[:1].upper()}{why[1:]}.", choices)
+        self._hold(rec, "needs_volume", question, choices, suggested)
+
+    def _folder_named_volume(self, rec: Capture, vols: list[dict[str, Any]]) -> str | None:
+        """The one volume named like the capture's parent folder (case, spaces and ``_`` ignored), else ``None``."""
+        parts = str(rec["id"]).split("__")
+        if len(parts) < 2:
+            return None
+
+        def norm(name: str) -> str:
+            return " ".join(name.replace("_", " ").split()).lower()
+
+        hits = [str(v.get(idn.F_VOL_NAME)) for v in vols if norm(str(v.get(idn.F_VOL_NAME, ""))) == norm(parts[-2])]
+        return hits[0] if len(hits) == 1 else None
 
     # ------------------------------------------------------------------ answers
     def _apply_answers(self) -> None:

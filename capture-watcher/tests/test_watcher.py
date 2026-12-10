@@ -122,11 +122,34 @@ def test_exact_match_adds_map_entry(env: Env, needs_symlinks: None) -> None:
 
 
 def test_map_hit_runs_without_hold(env: Env, needs_symlinks: None) -> None:
-    env.identity.add_org(5, "Smith Lab", volumes=[vol_entry(2, "Smith")])
+    env.identity.add_org(5, "Smith Lab", volumes=[vol_entry(2, "SmithVol")])
     env.store.save_lab_map({"Dr. Smith": {"org_id": 5, "org_name": "Smith Lab", "by": "U1", "at": "x"}})
     env.capture("Smith/c1", meta={"Investigator": "dr. smith "})
     poll(env, 2)
     assert env.rec("Smith__c1")["status"] == "queued"
+
+
+def test_volume_named_like_folder_is_confirmed(env: Env, needs_symlinks: None) -> None:
+    """James 2026-12-10: "Does this go in volume Dominic?" even when it is the lab's only volume."""
+    env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(2, "Dominic")])
+    env.capture("Dominic/2616567", meta=MARC)
+    poll(env, 2)
+    rec = env.rec("Dominic__2616567")
+    assert rec["status"] == "needs_volume"
+    ev = env.outbox()[-1]
+    assert ev["summary"] == "Does this go in volume Dominic?" and ev["suggested"] == "Dominic"
+    assert [c["label"] for c in ev["choices"]] == ["Dominic", "New volume"]
+    answer(env, "Dominic__2616567", *json.loads(ev["choices"][0]["value"]))
+    poll(env)
+    assert env.rec("Dominic__2616567")["status"] == "queued"
+
+
+def test_suggested_volume_listed_first(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(2, "Alpha", 1), vol_entry(2, "zeta_set", 2)])
+    env.capture("Zeta Set/c1", meta=MARC)
+    poll(env, 2)
+    ev = env.outbox()[-1]
+    assert ev["suggested"] == "zeta_set" and [c["label"] for c in ev["choices"]] == ["zeta_set", "Alpha", "New volume"]
 
 
 def test_lab_miss_asks_then_org_answer(env: Env, needs_symlinks: None) -> None:
