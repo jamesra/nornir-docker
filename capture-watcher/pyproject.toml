@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "capture-watcher"
+version = "0.1.0"
+description = "Watches microscope drop folders and queues new TEM captures as sections of Viking volumes"
+requires-python = ">=3.14"
+dependencies = ["requests"]
+
+[project.optional-dependencies]
+mqtt = ["paho-mqtt>=2"]
+test = ["pytest"]
+
+[project.scripts]
+capture-watcher = "capture_watcher.cli:main"
+
+[tool.setuptools]
+packages = ["capture_watcher"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"

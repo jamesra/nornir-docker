@@ -1,0 +1,451 @@
+"""Watcher poll tests over temp folders with a fake Identity and a fake clock."""
+
+import json
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
+
+import pytest
+
+from capture_watcher.cli import build_parser
+
+if TYPE_CHECKING:
+    from conftest import Env
+
+MARC = {"Investigator": "Marc", "Block": "B1", "Notes": "first"}
+
+
+def vol_entry(n: int, folder: str, vid: int = 1, name: str | None = None) -> dict[str, Any]:
+    return {
+        "volumeId": vid,
+        "name": name or folder,
+        "vikingXmlUrl": f"https://storage{n}.example.org/{quote(folder)}/Mosaic.VikingXML",
+    }
+
+
+def poll(env: Env, times: int = 1) -> None:
+    for _ in range(times):
+        env.watcher().poll_once()
+
+
+def answer(env: Env, cid: str, *argv: str, by: str = "U1") -> None:
+    """Write an answer through the real CLI parser and validation (as the bot does)."""
+    from capture_watcher.cli import cmd_answer
+
+    args = build_parser().parse_args(["answer", cid, "--by", by, *argv])
+    assert cmd_answer(env.config, args) == 0
+
+
+def types(env: Env) -> list[str]:
+    return [e["type"] for e in env.outbox()]
+
+
+# ---------------------------------------------------------------- first run
+def test_first_run_ignores_existing_captures(env: Env) -> None:
+    (env.config.state_path / "first_run").unlink()
+    env.capture("Marc/old1", meta=MARC)
+    env.capture("Marc/a/b/old2", meta=MARC)
+    poll(env, 3)
+    assert env.rec("Marc__old1")["status"] == "ignored"
+    assert env.rec("Marc__a__b__old2")["status"] == "ignored"
+    assert env.outbox() == [] and env.identity.list_calls == 0
+    env.capture("Marc/new", meta=MARC)
+    poll(env)
+    assert env.rec("Marc__new")["status"] == "copying"
+    assert env.rec("Marc__old1")["status"] == "ignored"
+
+
+def test_first_run_with_no_state_dir(env: Env) -> None:
+    import shutil
+
+    shutil.rmtree(env.config.state_path)
+    env.capture("Marc/old", meta=MARC)
+    poll(env)
+    assert env.rec("Marc__old")["status"] == "ignored"
+
+
+def test_depth_limit(env: Env) -> None:
+    env.capture("Marc/a/b/c/too_deep", meta=MARC)
+    env.capture("Marc/a/b/c", meta=MARC)
+    poll(env)
+    assert env.store.load_capture("Marc__a__b__c") is not None
+    assert env.store.load_capture("Marc__a__b__c__too_deep") is None
+
+
+# -------------------------------------------------------------- completeness
+def test_complete_needs_stable_sizes(env: Env) -> None:
+    folder = env.capture("Marc/c1", meta=MARC)
+    poll(env)
+    rec = env.rec("Marc__c1")
+    assert rec["status"] == "copying" and rec["tiles_listed"] == 2 and rec["tiles_present"] == 2
+    (folder / "002.tif").write_bytes(b"\0" * 20)  # still growing
+    poll(env)
+    assert env.rec("Marc__c1")["status"] == "copying"
+    poll(env)
+    assert env.rec("Marc__c1")["status"] != "copying"
+    assert types(env)[0] == "arrived"
+
+
+def test_missing_tile_holds_copying(env: Env) -> None:
+    folder = env.capture("Marc/c1", tiles={"001.tif": 5}, listed=["001.tif", "002.tif"], meta=MARC)
+    poll(env, 3)
+    rec = env.rec("Marc__c1")
+    assert rec["status"] == "copying" and rec["tiles_present"] == 1 and rec["tiles_listed"] == 2
+    (folder / "002.tif").write_bytes(b"\0" * 5)
+    poll(env)
+    assert env.rec("Marc__c1")["status"] == "copying"  # first poll that sees it complete
+    poll(env)
+    assert env.rec("Marc__c1")["status"] != "copying"
+
+
+# ---------------------------------------------------------------- metadata
+@pytest.mark.parametrize("fmt", ["json", "txt"])
+def test_metadata_formats(env: Env, fmt: str) -> None:
+    env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(2, "MarcVol"), vol_entry(2, "Other", 2)])
+    env.capture("Marc/c1", meta=MARC, meta_format=fmt)
+    poll(env, 2)
+    rec = env.rec("Marc__c1")
+    assert rec["metadata"] == MARC and rec["lab"] == "Marc"
+    assert rec["org"]["id"] == 1  # exact match "Marc" ~ "Marc Lab"
+
+
+# ------------------------------------------------------------------ lab map
+def test_exact_match_adds_map_entry(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(2, "MarcVol")])
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    assert env.store.load_lab_map()["Marc"]["by"] == "exact-match"
+    assert env.rec("Marc__c1")["status"] == "queued"
+    assert types(env) == ["arrived", "queued"]
+
+
+def test_map_hit_runs_without_hold(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(5, "Smith Lab", volumes=[vol_entry(2, "Smith")])
+    env.store.save_lab_map({"Dr. Smith": {"org_id": 5, "org_name": "Smith Lab", "by": "U1", "at": "x"}})
+    env.capture("Smith/c1", meta={"Investigator": "dr. smith "})
+    poll(env, 2)
+    assert env.rec("Smith__c1")["status"] == "queued"
+
+
+def test_lab_miss_asks_then_org_answer(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(2, "MarcVol")])
+    env.identity.add_org(2, "Test Lab", allowed=False)
+    env.authorize("U1")
+    env.capture("Core/c1", meta={"Investigator": "Bryan"})
+    poll(env, 2)
+    rec = env.rec("Core__c1")
+    assert rec["status"] == "needs_org"
+    ev = env.outbox()[-1]
+    assert ev["type"] == "needs_org" and ev["capture"] == "Core__c1"
+    assert [c["label"] for c in ev["choices"]] == ["Marc Lab", "New lab"]
+    assert [json.loads(c["value"]) for c in ev["choices"]] == [["--org", "1"], ["--new-lab"]]
+    poll(env)  # held: no repeat
+    assert types(env).count("needs_org") == 1
+    answer(env, "Core__c1", *json.loads(ev["choices"][0]["value"]))
+    poll(env)
+    assert env.rec("Core__c1")["status"] == "queued"
+    entry = env.store.load_lab_map()["Bryan"]
+    assert entry["org_id"] == 1 and entry["by"] == "U1"
+
+
+def test_lab_correction_answer_maps_original(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc Lab", volumes=[vol_entry(2, "MarcVol")])
+    env.authorize("U1")
+    env.capture("Core/c1", meta={"Investigator": "Mrac"})
+    poll(env, 2)
+    answer(env, "Core__c1", "--lab", "Marc")
+    poll(env)
+    rec = env.rec("Core__c1")
+    assert rec["status"] == "queued" and rec["lab"] == "Marc" and rec["metadata"]["Investigator"] == "Mrac"
+    assert env.store.load_lab_map()["Mrac"]["by"] == "U1"
+
+
+def test_no_investigator_asks(env: Env) -> None:
+    env.identity.add_org(1, "Marc Lab")
+    env.capture("Core/c1")
+    poll(env, 2)
+    assert env.rec("Core__c1")["status"] == "needs_org"
+
+
+# ------------------------------------------------------------------ new lab
+def test_new_lab_creates_org_and_volume(env: Env, needs_symlinks: None) -> None:
+    env.identity.org_body = {"owner": "invited"}
+    env.authorize("U1")
+    env.capture("Core/c1", meta={"Investigator": "Zed"})
+    poll(env, 2)
+    answer(env, "Core__c1", "--new-lab", "Zed Lab", "--owner-email", "zed@example.org", "--storage", "3")
+    poll(env)
+    rec = env.rec("Core__c1")
+    assert rec["status"] == "queued" and rec["org"]["owner"] == "invited"
+    assert env.identity.calls[0] == (
+        "org",
+        {"name": "Zed Lab", "ownerEmail": "zed@example.org", "approvedBySlackUserId": "U1"},
+    )
+    assert rec["volume"]["new"] and rec["volume"]["dir"] == env.storage(3).as_posix() + "/Zed/"
+    assert env.store.load_lab_map()["Zed"]["by"] == "U1"
+    env.result("Core__c1", 0)
+    env.identity.served.add(rec["volume"]["url"])
+    poll(env)
+    assert env.rec("Core__c1")["status"] == "done"
+    assert env.identity.calls[1][1]["approvedBySlackUserId"] == "U1"
+    assert "owner invited" in env.outbox()[-1]["summary"]
+    for p in [*env.store.outbox_dir.glob("*.json"), *env.store.captures_dir.glob("*.json")]:
+        if p.parent.name == "outbox":
+            assert "zed@example.org" not in p.read_text(encoding="utf-8")
+    assert not list(env.store.answers_dir.glob("*.json"))  # the applied answer (with the email) is gone
+
+
+def test_new_lab_unknown_owner_asks_again(env: Env) -> None:
+    env.identity.org_status = 422
+    env.identity.org_body = {"error": "unknown_owner"}
+    env.authorize("U1")
+    env.capture("Core/c1", meta={"Investigator": "Zed"})
+    poll(env, 2)
+    answer(env, "Core__c1", "--new-lab", "Zed", "--owner-email", "nobody@example.org")
+    poll(env)
+    rec = env.rec("Core__c1")
+    assert rec["status"] == "needs_org" and "owner_email" not in rec["override"]
+    last = env.outbox()[-1]
+    assert last["type"] == "needs_org" and "no Identity account" in last["summary"]
+    assert "nobody@example.org" not in json.dumps(env.outbox())
+    poll(env)
+    assert len(env.identity.calls) == 1  # not retried without a new answer
+
+
+def test_new_lab_conflict_fails(env: Env) -> None:
+    env.identity.org_status = 409
+    env.authorize("U1")
+    env.capture("Core/c1", meta={"Investigator": "Zed"})
+    poll(env, 2)
+    answer(env, "Core__c1", "--new-lab", "Zed", "--owner-email", "z@example.org")
+    poll(env)
+    assert env.rec("Core__c1")["status"] == "failed"
+    assert env.outbox()[-1]["type"] == "failed"
+
+
+def test_new_lab_created_by_hand_is_used(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(4, "Zed Lab")
+    env.authorize("U1")
+    env.capture("Core/c1", meta={"Investigator": "Z."})
+    poll(env, 2)
+    answer(env, "Core__c1", "--new-lab", "Zed", "--owner-email", "z@example.org")
+    poll(env)
+    assert env.rec("Core__c1")["org"]["id"] == 4 and env.identity.calls == []
+
+
+# ------------------------------------------------------------------- volumes
+def test_one_volume(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "Marc Lab/RC9", name="RC9")])
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    v = env.rec("Marc__c1")["volume"]
+    assert v == {
+        "name": "RC9",
+        "dir": env.storage(2).as_posix() + "/Marc Lab/RC9/",
+        "url": "https://storage2.example.org/Marc%20Lab/RC9/Mosaic.VikingXML",
+        "new": False,
+    }
+
+
+def test_zero_volumes_makes_new_volume_on_default_storage(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc Lab")
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    rec = env.rec("Marc__c1")
+    assert rec["volume"]["new"] and rec["volume"]["dir"] == env.storage(2).as_posix() + "/Marc/"
+    assert rec["volume"]["url"] == "https://storage2.example.org/Marc/Mosaic.VikingXML"
+    assert rec["section"] == 1
+
+
+def test_many_volumes_asks_every_time(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(3, "A", 1), vol_entry(3, "B", 2)])
+    env.volume_data(env.storage(3) / "B", [1, 2, 40])
+    env.authorize("U1")
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    assert env.rec("Marc__c1")["status"] == "needs_volume"
+    ev = env.outbox()[-1]
+    assert [json.loads(c["value"]) for c in ev["choices"]] == [
+        ["--volume", "A", "--section", "1"],
+        ["--volume", "B", "--section", "41"],
+        ["--new-volume", "Marc_20261210", "--storage", "3"],
+    ]
+    answer(env, "Marc__c1", *json.loads(ev["choices"][1]["value"]))
+    poll(env)
+    rec = env.rec("Marc__c1")
+    assert rec["status"] == "queued" and rec["volume"]["name"] == "B" and rec["section"] == 41
+    # a second capture asks again: nothing remembered
+    env.capture("Marc/c2", meta=MARC)
+    poll(env, 2)
+    assert env.rec("Marc__c2")["status"] == "needs_volume"
+    assert json.loads(env.outbox()[-1]["choices"][1]["value"])[-1] == "42"  # c1 holds 41
+
+
+def test_new_volume_answer(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(3, "A", 1), vol_entry(3, "B", 2)])
+    env.authorize("U1")
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    answer(env, "Marc__c1", "--new-volume", "Marc 2027")
+    poll(env)
+    v = env.rec("Marc__c1")["volume"]
+    assert v["new"] and v["name"] == "Marc_2027" and v["dir"] == env.storage(3).as_posix() + "/Marc_2027/"
+
+
+def test_taken_section_answer_asks_again(env: Env) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(3, "A", 1), vol_entry(3, "B", 2)])
+    env.volume_data(env.storage(3) / "A", [1, 2])
+    env.authorize("U1")
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    answer(env, "Marc__c1", "--volume", "A", "--section", "2")
+    poll(env)
+    assert env.rec("Marc__c1")["status"] == "needs_volume"
+    assert "section 2 is already used" in env.outbox()[-1]["summary"]
+
+
+# ------------------------------------------------------------ section numbers
+def test_section_numbering_with_reservations(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    env.volume_data(env.storage(2) / "MarcVol", [1, 5, 3])
+    env.capture("Marc/c1", meta=MARC)
+    env.capture("Marc/c2", meta=MARC)
+    poll(env, 2)
+    assert sorted([env.rec("Marc__c1")["section"], env.rec("Marc__c2")["section"]]) == [6, 7]
+    env.capture("Marc/c3", meta=MARC)
+    poll(env, 2)
+    assert env.rec("Marc__c3")["section"] == 8
+
+
+# ------------------------------------------------------------------ exclude
+def test_exclude_list(env: Env) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    poll(env)  # creates exclude.json, empty
+    assert json.loads((env.config.state_path / "exclude.json").read_text()) == []
+    (env.config.state_path / "exclude.json").write_text(json.dumps(["marcvol"]))
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 3)
+    assert env.rec("Marc__c1")["status"] == "excluded"
+    assert not env.store.job_request_path("Marc__c1").exists()
+
+
+# ------------------------------------------------------------------ staging
+def test_staging_symlinks_and_job_request(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    folder = env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    stage_parent = env.config.staging_root / "Marc__c1"
+    stage = stage_parent / "1"
+    names = sorted(p.name for p in stage.iterdir())
+    assert names == sorted(p.name for p in folder.iterdir())
+    for p in stage.iterdir():
+        assert p.is_symlink() and Path(os.readlink(p)).name == p.name
+    req = json.loads(env.store.job_request_path("Marc__c1").read_text())
+    vdir = env.storage(2).as_posix() + "/MarcVol/"
+    assert req == {
+        "capture": "Marc__c1",
+        "volume_dir": vdir,
+        "staging_dir": str(stage_parent),
+        "section": 1,
+        "command": ["TEMBuild-import.sh", vdir, str(stage_parent), "-Sections", "1"],
+    }
+    assert list(folder.iterdir()) and all(not p.is_symlink() for p in folder.iterdir())  # drop folder untouched
+
+
+# ------------------------------------------------------------------- results
+def test_job_success_existing_volume(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    (env.config.state_path / "runner").mkdir()
+    (env.config.state_path / "runner" / "Marc__c1.started").write_text("x")
+    poll(env)
+    assert env.rec("Marc__c1")["status"] == "importing"
+    env.result("Marc__c1", 0)
+    poll(env)
+    rec = env.rec("Marc__c1")
+    assert rec["status"] == "done" and rec["job"]["result"]["exit"] == 0
+    assert env.identity.calls == []  # existing volume: no Identity write
+    assert types(env) == ["arrived", "queued", "done"]
+
+
+def test_job_failure(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    env.result("Marc__c1", 3)
+    poll(env)
+    assert env.rec("Marc__c1")["status"] == "failed"
+    last = env.outbox()[-1]
+    assert last["type"] == "failed" and "/logs/Marc__c1.log" in last["summary"]
+
+
+# -------------------------------------------------------------- registration
+@pytest.mark.parametrize(
+    ("status", "final"), [(201, "done"), (200, "done"), (409, "failed"), (422, "failed"), (403, "failed")]
+)
+def test_registration(env: Env, needs_symlinks: None, status: int, final: str) -> None:
+    env.identity.add_org(1, "Marc Lab")
+    env.identity.volume_status = status
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    env.result("Marc__c1", 0)
+    poll(env)
+    assert env.rec("Marc__c1")["status"] == "built"  # VikingXML not served yet: nothing registered
+    assert env.identity.calls == []
+    env.identity.served.add(env.rec("Marc__c1")["volume"]["url"])
+    poll(env)
+    rec = env.rec("Marc__c1")
+    assert rec["status"] == final
+    assert env.identity.calls[0][1]["approvedBySlackUserId"] == "exact-match"
+    assert env.outbox()[-1]["type"] == ("done" if final == "done" else "failed")
+    if final == "done":
+        assert [h["status"] for h in rec["history"]][-2:] == ["registered", "done"]
+
+
+# --------------------------------------------------------------- reminders
+def test_reminder_every_24h(env: Env) -> None:
+    env.identity.add_org(1, "Marc Lab")
+    env.capture("Core/c1", meta={"Investigator": "Nobody"})
+    poll(env, 2)
+    assert types(env).count("needs_org") == 1
+    env.clock.advance(hours=23)
+    poll(env)
+    assert types(env).count("needs_org") == 1
+    env.clock.advance(hours=1, minutes=1)
+    poll(env)
+    assert types(env).count("needs_org") == 2
+    assert env.outbox()[-1]["summary"].startswith("Reminder: ")
+    poll(env)
+    assert types(env).count("needs_org") == 2
+
+
+# ------------------------------------------------------------------ restart
+def test_restart_repeats_nothing(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    env.identity.add_org(2, "Two", volumes=[vol_entry(2, "A", 2), vol_entry(2, "B", 3)])
+    env.capture("Marc/c1", meta=MARC)
+    env.capture("Two/c2", meta={"Investigator": "Two"})
+    env.capture("Core/c3", meta={"Investigator": "Unknown"})
+    poll(env, 2)
+    events = env.outbox()
+    req = env.store.job_request_path("Marc__c1")
+    mtime = req.stat().st_mtime_ns
+    statuses = {c: env.rec(c)["status"] for c in ("Marc__c1", "Two__c2", "Core__c3")}
+    assert statuses == {"Marc__c1": "queued", "Two__c2": "needs_volume", "Core__c3": "needs_org"}
+    poll(env, 3)  # each poll is a fresh Watcher reading state from disk
+    assert env.outbox() == events
+    assert req.stat().st_mtime_ns == mtime
+    assert {c: env.rec(c)["status"] for c in statuses} == statuses
+
+
+def test_answer_for_unheld_capture_is_ignored(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    env.authorize("U1")
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    answer(env, "Marc__c1", "--org", "1")
+    poll(env)
+    rec = env.rec("Marc__c1")
+    assert rec["status"] == "queued" and "answer ignored" in rec["history"][-1]["note"]

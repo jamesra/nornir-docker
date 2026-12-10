@@ -1,0 +1,682 @@
+"""The watcher's poll: discovery, completeness, lab and volume resolution, staging, job requests, registration."""
+
+import json
+import logging
+import os
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from capture_watcher import identity as idn
+from capture_watcher import volumes as vol
+from capture_watcher.config import Config
+from capture_watcher.discovery import Found, discover
+from capture_watcher.fileio import read_json, write_json_atomic
+from capture_watcher.identity import IdentityApi, IdentityUnavailable
+from capture_watcher.idoc import read_image_names
+from capture_watcher.metadata import investigator, read_metadata
+from capture_watcher.mqtt import TransitionPublisher
+from capture_watcher.state import Capture, StateStore
+
+log = logging.getLogger(__name__)
+
+IMPORT_SCRIPT = "TEMBuild-import.sh"
+REMINDER_AFTER = timedelta(hours=24)
+HELD = ("needs_org", "needs_volume")
+TERMINAL = ("ignored", "excluded", "failed", "done")
+RESOLVING = ("complete", *HELD)
+EXACT_MATCH = "exact-match"
+NEW_LAB_LABEL = "New lab"
+NEW_VOLUME_LABEL = "New volume"
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def iso(t: datetime) -> str:
+    return t.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def parse_iso(s: str) -> datetime:
+    return datetime.fromisoformat(s)
+
+
+class RetryLater(RuntimeError):
+    """Something the capture needs is not readable now (a share, VolumeData.xml); the next poll retries."""
+
+
+def argv_value(args: list[str]) -> str:
+    """A choice value: the JSON argv array the bot appends to ``answer <id> --by <user>``."""
+    return json.dumps(args)
+
+
+class Watcher:
+    """One watcher over a state folder. Call :meth:`poll_once` every poll interval while holding the lock."""
+
+    config: Config
+    store: StateStore
+    identity: IdentityApi | None
+    clock: Callable[[], datetime]
+    publisher: TransitionPublisher | None
+    _orgs: list[dict[str, Any]] | None
+    _captures: dict[str, Capture]
+    _now: datetime
+
+    def __init__(
+        self,
+        config: Config,
+        identity: IdentityApi | None,
+        clock: Callable[[], datetime] = utc_now,
+        publisher: TransitionPublisher | None = None,
+    ) -> None:
+        self.config = config
+        self.store = StateStore(config.state_path)
+        self.identity = identity
+        self.clock = clock
+        self.publisher = publisher
+        self._orgs = None
+        self._captures = {}
+        self._now = clock()
+
+    # ------------------------------------------------------------------ poll
+    def poll_once(self) -> None:
+        """Run one poll over the drop roots and every capture in state."""
+        self._now = self.clock()
+        self._orgs = None
+        self._captures = self.store.load_all_captures()
+        self.store.load_exclude()  # creates the empty list on the first poll
+        first = not self.store.first_run_done()
+        for found in discover(self.config.drop_roots):
+            self._record_found(found, first)
+        if first:
+            self.store.mark_first_run_done(iso(self._now))
+            log.info("first run: %d existing captures recorded as ignored", len(self._captures))
+            return
+        self._apply_answers()
+        for rec in list(self._captures.values()):
+            if rec["status"] not in TERMINAL:
+                self._advance(rec)
+
+    def _record_found(self, found: Found, first: bool) -> None:
+        rec = self._captures.get(found.id)
+        if rec is not None:
+            if os.path.normpath(rec["path"]) != os.path.normpath(str(found.path)):
+                log.warning("capture id %s already names %s; skipping %s", found.id, rec["path"], found.path)
+            return
+        rec = {
+            "id": found.id,
+            "path": str(found.path),
+            "idoc": str(found.idoc),
+            "first_seen": iso(self._now),
+            "status": "",
+            "tiles_listed": 0,
+            "tiles_present": 0,
+            "sizes": {},
+            "metadata": {},
+            "override": {},
+            "lab": "",
+            "org": None,
+            "volume": None,
+            "section": None,
+            "job": None,
+            "history": [],
+        }
+        self._captures[found.id] = rec
+        if first:
+            self._set_status(rec, "ignored", "present at first start")
+        else:
+            self._set_status(rec, "copying", "found")
+
+    def _advance(self, rec: Capture) -> None:
+        """Move one capture as far as it can go in this poll."""
+        for _ in range(12):
+            before = rec["status"]
+            try:
+                match before:
+                    case "copying":
+                        self._check_complete(rec)
+                    case "complete" | "needs_org" | "needs_volume":
+                        self._resolve(rec)
+                    case "ready":
+                        self._queue(rec)
+                    case "queued" | "importing":
+                        self._check_job(rec)
+                    case "built":
+                        self._register(rec)
+                    case "registered":
+                        self._finish(rec)
+                    case _:
+                        return
+            except (IdentityUnavailable, RetryLater) as e:
+                log.warning("capture %s waits: %s", rec["id"], e)
+                return
+            if rec["status"] == before or rec["status"] in TERMINAL:
+                return
+
+    # ------------------------------------------------------------- transitions
+    def _set_status(self, rec: Capture, status: str, note: str = "") -> None:
+        """Record a transition in history, save the record and publish it."""
+        old = rec.get("status")
+        rec["status"] = status
+        entry = {"at": iso(self._now), "status": status, "note": note}
+        rec.setdefault("history", []).append(entry)
+        self.store.save_capture(rec)
+        log.info("capture %s: %s -> %s %s", rec["id"], old or "-", status, note)
+        if self.publisher is not None:
+            self.publisher.publish(rec["id"], {"id": rec["id"], **entry})
+
+    def _emit(self, rec: Capture, etype: str, summary: str, choices: list[dict[str, str]] | None = None) -> None:
+        event = {"type": etype, "capture": rec["id"], "summary": summary, "choices": choices or []}
+        self.store.write_event(event)
+
+    def _fail(self, rec: Capture, reason: str) -> None:
+        self._set_status(rec, "failed", reason)
+        self._emit(rec, "failed", f"{rec['id']}: failed: {reason}")
+
+    def _hold(
+        self, rec: Capture, status: str, summary: str, choices: Callable[[], list[dict[str, str]]]
+    ) -> None:
+        """Hold a capture; ask on entering the hold, and again every 24 h while it stays held.
+
+        ``choices`` is called only when an event is written (it may read every volume's VolumeData.xml).
+        """
+        asked = rec.get("asked_at")
+        entering = rec["status"] != status
+        if entering:
+            self._set_status(rec, status, summary)
+        elif asked and self._now - parse_iso(asked) < REMINDER_AFTER:
+            return
+        prefix = "" if entering or not asked else "Reminder: "
+        self._emit(rec, status, prefix + summary, choices())
+        rec["asked_at"] = iso(self._now)
+        self.store.save_capture(rec)
+
+    # ------------------------------------------------------------ completeness
+    def _check_complete(self, rec: Capture) -> None:
+        """Complete when every listed tile exists and every size matches the previous poll."""
+        folder = Path(rec["path"])
+        idoc = Path(rec["idoc"])
+        try:
+            names = read_image_names(idoc)
+            sizes: dict[str, int] = {idoc.name: idoc.stat().st_size}
+        except OSError as e:
+            log.warning("capture %s: cannot read %s: %s", rec["id"], idoc, e)
+            return
+        present = 0
+        for name in names:
+            try:
+                sizes[name] = (folder / name).stat().st_size
+                present += 1
+            except OSError:
+                continue
+        previous = rec.get("sizes") or {}
+        changed = (sizes, len(names), present) != (previous, rec.get("tiles_listed"), rec.get("tiles_present"))
+        rec["sizes"] = sizes
+        rec["tiles_listed"] = len(names)
+        rec["tiles_present"] = present
+        if names and present == len(names) and sizes == previous:
+            self._read_metadata(rec)
+            self._set_status(rec, "complete", f"{present} tiles, sizes stable")
+            self._emit(rec, "arrived", self._arrived_summary(rec))
+        elif changed:
+            self.store.save_capture(rec)
+
+    def _arrived_summary(self, rec: Capture) -> str:
+        lab = rec.get("lab") or "(no Investigator)"
+        return f"New capture {rec['id']}: {rec['tiles_listed']} tiles, Investigator {lab}"
+
+    def _read_metadata(self, rec: Capture) -> None:
+        name = Path(rec["idoc"]).stem
+        fields, _source = read_metadata(Path(rec["path"]), name)
+        rec["metadata"] = fields
+        rec["lab"] = (rec.get("override") or {}).get("lab") or investigator(fields)
+
+    # ------------------------------------------------------------- resolution
+    def _org_units(self) -> list[dict[str, Any]]:
+        if self._orgs is None:
+            if self.identity is None:
+                raise IdentityUnavailable("Identity is not configured")
+            self._orgs = self.identity.list_org_units()
+        return self._orgs
+
+    def _org_by_id(self, org_id: Any) -> dict[str, Any] | None:
+        for o in self._org_units():
+            if str(o.get(idn.F_ORG_ID)) == str(org_id):
+                return o
+        return None
+
+    def _orgs_matching(self, name: str) -> list[dict[str, Any]]:
+        key = vol.normalize_org_name(name)
+        if not key:
+            return []
+        return [o for o in self._org_units() if vol.normalize_org_name(str(o.get(idn.F_ORG_NAME, ""))) == key]
+
+    def _resolve(self, rec: Capture) -> None:
+        """Resolve organization, volume and section; hold, exclude or fail when that is not possible."""
+        self._read_metadata(rec)
+        org = self._resolve_org(rec)
+        if org is None:
+            return
+        rec["org"] = {**(rec.get("org") or {}), "id": org.get(idn.F_ORG_ID), "name": org.get(idn.F_ORG_NAME)}
+        volume = self._resolve_volume(rec, org)
+        if volume is None:
+            return
+        section = self._resolve_section(rec, volume)
+        if section is None:
+            return
+        rec["volume"] = volume
+        rec["section"] = section
+        kind = "new volume" if volume["new"] else "volume"
+        self._set_status(rec, "ready", f"{kind} {volume['name']} ({volume['dir']}), section {section}")
+
+    def _map_lookup(self, lab: str) -> dict[str, Any] | None:
+        lab_map = self.store.load_lab_map()
+        if lab in lab_map:
+            return lab_map[lab]
+        key = " ".join(lab.split()).lower()
+        for k, v in lab_map.items():
+            if " ".join(k.split()).lower() == key:
+                return v
+        return None
+
+    def _map_add(self, keys: list[str], org: dict[str, Any], by: str) -> None:
+        """Add lab-map entries for each non-empty key not already mapped to this organization."""
+        lab_map = self.store.load_lab_map()
+        changed = False
+        for k in dict.fromkeys(k.strip() for k in keys if k and k.strip()):
+            entry = lab_map.get(k)
+            if entry and str(entry.get("org_id")) == str(org.get(idn.F_ORG_ID)):
+                continue
+            lab_map[k] = {
+                "org_id": org.get(idn.F_ORG_ID),
+                "org_name": org.get(idn.F_ORG_NAME),
+                "by": by,
+                "at": iso(self._now),
+            }
+            changed = True
+        if changed:
+            self.store.save_lab_map(lab_map)
+
+    def _answered_map_keys(self, rec: Capture) -> list[str]:
+        return [investigator(rec.get("metadata") or {}), rec.get("lab") or ""]
+
+    def _resolve_org(self, rec: Capture) -> dict[str, Any] | None:
+        """Return the capture's allowed organization, or hold/fail it and return ``None``."""
+        ov: dict[str, Any] = rec.setdefault("override", {})
+        lab: str = rec.get("lab") or ""
+        by: str = ov.get("by") or ""
+        if ov.get("org_id") is not None:
+            org = self._org_by_id(ov["org_id"])
+            if org is not None and org.get(idn.F_ORG_ALLOWED):
+                self._map_add(self._answered_map_keys(rec), org, by)
+                return org
+            self._ask_org(rec, f"organization {ov['org_id']} is not allowed for the watcher")
+            return None
+        if ov.get("new_lab"):
+            return self._resolve_new_lab(rec, ov)
+        entry = self._map_lookup(lab) if lab else None
+        if entry is not None:
+            org = self._org_by_id(entry.get("org_id"))
+            if org is not None and org.get(idn.F_ORG_ALLOWED):
+                if by:  # a --lab correction: the original Investigator maps here too
+                    self._map_add(self._answered_map_keys(rec), org, by)
+                return org
+            self._ask_org(rec, f"lab {lab} maps to organization {entry.get('org_name')}, which is not allowed")
+            return None
+        matches = self._orgs_matching(lab)
+        if len(matches) == 1:
+            org = matches[0]
+            self._map_add([lab], org, EXACT_MATCH)
+            if by:
+                self._map_add(self._answered_map_keys(rec), org, by)
+            if org.get(idn.F_ORG_ALLOWED):
+                return org
+            self._ask_org(rec, f"organization {org.get(idn.F_ORG_NAME)} is not allowed for the watcher")
+            return None
+        why = "no Investigator in the metadata" if not lab else f"lab {lab} matches no organization"
+        if len(matches) > 1:
+            why = f"lab {lab} matches {len(matches)} organizations"
+        self._ask_org(rec, why)
+        return None
+
+    def _resolve_new_lab(self, rec: Capture, ov: dict[str, Any]) -> dict[str, Any] | None:
+        """A new lab answer: use an allowed unit of that name, else create it with its owner."""
+        name: str = ov["new_lab"]
+        by: str = ov.get("by") or ""
+        allowed = [o for o in self._orgs_matching(name) if o.get(idn.F_ORG_ALLOWED)]
+        if len(allowed) == 1:
+            self._map_add(self._answered_map_keys(rec), allowed[0], by)
+            return allowed[0]
+        if not ov.get("owner_email"):
+            self._ask_org(rec, f"waiting for Identity to allow new lab {name}")
+            return None
+        if self.identity is None:
+            raise IdentityUnavailable("Identity is not configured")
+        result = self.identity.create_org_unit(name, ov["owner_email"], by)
+        body = result.body if isinstance(result.body, dict) else {}
+        if result.status in (200, 201):
+            org_id = body.get(idn.F_ORG_ID)
+            self._orgs = None
+            org = self._org_by_id(org_id) if org_id is not None else None
+            if org is None:
+                org = {idn.F_ORG_ID: org_id, idn.F_ORG_NAME: name, idn.F_ORG_ALLOWED: True, idn.F_ORG_VOLUMES: []}
+            owner = body.get(idn.F_ORG_OWNER)
+            rec["org"] = {"id": org.get(idn.F_ORG_ID), "name": org.get(idn.F_ORG_NAME)}
+            if owner:
+                rec["org"]["owner"] = str(owner)
+            verb = "created" if result.status == 201 else "already existed"
+            rec.setdefault("history", []).append(
+                {"at": iso(self._now), "status": rec["status"], "note": f"organization {name} {verb}, owner set"}
+            )
+            self._map_add(self._answered_map_keys(rec), org, by)
+            return org
+        if result.status == 422:
+            ov.pop("owner_email", None)
+            reason = str(body.get(idn.F_ERROR) or "")
+            text = "the owner email has no Identity account" if reason == idn.UNKNOWN_OWNER else "Identity refused it"
+            self._ask_org(rec, f"new lab {name}: {text}; answer --new-lab again with another email", force=True)
+            return None
+        if result.status == 409:
+            self._fail(rec, f"Identity refused new lab {name} (409, name collision)")
+            return None
+        raise IdentityUnavailable(f"POST organizationalUnits answered {result.status}")
+
+    def _ask_org(self, rec: Capture, why: str, force: bool = False) -> None:
+        """Hold in ``needs_org`` with a choice per allowed organization plus "new lab"."""
+        choices = [
+            {"label": str(o.get(idn.F_ORG_NAME)), "value": argv_value(["--org", str(o.get(idn.F_ORG_ID))])}
+            for o in sorted(self._org_units(), key=lambda o: str(o.get(idn.F_ORG_NAME, "")).lower())
+            if o.get(idn.F_ORG_ALLOWED)
+        ]
+        choices.append({"label": NEW_LAB_LABEL, "value": argv_value(["--new-lab"])})
+        if force and rec["status"] == "needs_org":
+            rec["asked_at"] = None
+        self._hold(rec, "needs_org", f"{rec['id']}: which lab? {why}", lambda: choices)
+
+    def _existing_volume(self, rec: Capture, v: dict[str, Any]) -> dict[str, Any] | None:
+        url = str(v.get(idn.F_VOL_URL) or "")
+        vdir = vol.dir_from_url(url, self.config.storage_url_pattern, self.config.storage_mount_pattern)
+        if vdir is None:
+            self._fail(rec, f"cannot derive a volume folder from {url}")
+            return None
+        return {"name": str(v.get(idn.F_VOL_NAME)), "dir": vdir, "url": url, "new": False}
+
+    def _new_volume(self, folder: str, storage: int) -> dict[str, Any]:
+        vdir, url = vol.new_volume_paths(
+            folder, storage, self.config.storage_url_pattern, self.config.storage_mount_pattern
+        )
+        return {"name": folder, "dir": vdir, "url": url, "new": True}
+
+    def _resolve_volume(self, rec: Capture, org: dict[str, Any]) -> dict[str, Any] | None:
+        """Pick the volume: answer, single volume, new volume for none, or hold for several."""
+        ov: dict[str, Any] = rec.get("override") or {}
+        vols: list[dict[str, Any]] = list(org.get(idn.F_ORG_VOLUMES) or [])
+        chosen: dict[str, Any] | None
+        if ov.get("volume"):
+            want = " ".join(str(ov["volume"]).split()).lower()
+            hits = [v for v in vols if " ".join(str(v.get(idn.F_VOL_NAME, "")).split()).lower() == want]
+            if len(hits) != 1:
+                self._ask_volume(rec, org, vols, f"no single volume named {ov['volume']}", force=True)
+                return None
+            chosen = self._existing_volume(rec, hits[0])
+        elif ov.get("new_volume"):
+            folder = vol.safe_folder_name(str(ov["new_volume"]))
+            chosen = self._new_volume(folder, int(ov.get("storage") or self._default_storage(vols)))
+        elif len(vols) == 1:
+            chosen = self._existing_volume(rec, vols[0])
+        elif not vols:
+            folder = vol.lab_folder_name(str(ov.get("new_lab") or org.get(idn.F_ORG_NAME) or ""))
+            if not folder:
+                self._fail(rec, "cannot make a folder name for the new volume")
+                return None
+            chosen = self._new_volume(folder, int(ov.get("storage") or self.config.default_storage))
+        else:
+            self._ask_volume(rec, org, vols, f"{org.get(idn.F_ORG_NAME)} has {len(vols)} volumes")
+            return None
+        if chosen is None:
+            return None
+        if self._is_excluded(chosen):
+            rec["volume"] = chosen
+            self._set_status(rec, "excluded", f"volume {chosen['name']} is on the exclude list")
+            return None
+        return chosen
+
+    def _default_storage(self, vols: list[dict[str, Any]]) -> int:
+        """Storage host of the organization's existing volumes, else the configured default."""
+        return vol.default_storage(vols, self.config.storage_url_pattern, idn.F_VOL_URL, self.config.default_storage)
+
+    def _is_excluded(self, volume: dict[str, Any]) -> bool:
+        names = {" ".join(volume["name"].split()).lower(), vol.norm_dir(volume["dir"])}
+        for entry in self.store.load_exclude():
+            if " ".join(entry.split()).lower() in names or vol.norm_dir(entry) in names:
+                return True
+        return False
+
+    def _reserved_sections(self, rec: Capture, vdir: str) -> set[int]:
+        """Sections other captures in state already hold in this volume (in flight, done or failed)."""
+        out: set[int] = set()
+        for other in self._captures.values():
+            if other["id"] == rec["id"] or other.get("section") is None or not other.get("volume"):
+                continue
+            if other["status"] in ("ignored", "excluded"):
+                continue
+            if vol.norm_dir(other["volume"]["dir"]) == vol.norm_dir(vdir):
+                out.add(int(other["section"]))
+        return out
+
+    def _used_sections(self, rec: Capture, vdir: str) -> set[int]:
+        try:
+            on_disk = vol.used_sections_in_volume(vdir)
+        except (OSError, SyntaxError) as e:  # ET.ParseError is a SyntaxError
+            raise RetryLater(f"cannot read VolumeData.xml in {vdir}: {e}") from None
+        return on_disk | self._reserved_sections(rec, vdir)
+
+    def _next_free(self, rec: Capture, vdir: str) -> int:
+        return max(self._used_sections(rec, vdir) | {0}) + 1
+
+    def _resolve_section(self, rec: Capture, volume: dict[str, Any]) -> int | None:
+        ov: dict[str, Any] = rec.get("override") or {}
+        if ov.get("section") is not None:
+            n = int(ov["section"])
+            if n in self._used_sections(rec, volume["dir"]):
+                org = self._org_by_id((rec.get("org") or {}).get("id")) or {}
+                vols = list(org.get(idn.F_ORG_VOLUMES) or [])
+                self._ask_volume(rec, org, vols, f"section {n} is already used in {volume['name']}", force=True)
+                return None
+            return n
+        return self._next_free(rec, volume["dir"])
+
+    def _ask_volume(
+        self, rec: Capture, org: dict[str, Any], vols: list[dict[str, Any]], why: str, force: bool = False
+    ) -> None:
+        """Hold in ``needs_volume``: a choice per volume (with its next free section) plus "new volume"."""
+
+        def choices() -> list[dict[str, str]]:
+            out: list[dict[str, str]] = []
+            for v in sorted(vols, key=lambda v: str(v.get(idn.F_VOL_NAME, "")).lower()):
+                name = str(v.get(idn.F_VOL_NAME))
+                vdir = vol.dir_from_url(
+                    str(v.get(idn.F_VOL_URL) or ""), self.config.storage_url_pattern, self.config.storage_mount_pattern
+                )
+                args = ["--volume", name]
+                if vdir is not None:
+                    args += ["--section", str(self._next_free(rec, vdir))]
+                out.append({"label": name, "value": argv_value(args)})
+            storage = self._default_storage(vols)
+            suggested = vol.lab_folder_name(str(org.get(idn.F_ORG_NAME) or "")) + "_" + self._now.strftime("%Y%m%d")
+            new_args = ["--new-volume", suggested, "--storage", str(storage)]
+            out.append({"label": NEW_VOLUME_LABEL, "value": argv_value(new_args)})
+            return out
+
+        if force and rec["status"] == "needs_volume":
+            rec["asked_at"] = None
+        self._hold(rec, "needs_volume", f"{rec['id']}: which volume? {why}", choices)
+
+    # ------------------------------------------------------------------ answers
+    def _apply_answers(self) -> None:
+        """Apply ``answers/<id>.json`` files written by the answer CLI, then delete them."""
+        for path in self.store.pending_answers():
+            ans = read_json(path) or {}
+            cid = str(ans.get("capture") or path.stem)
+            rec = self._captures.get(cid)
+            if rec is None:
+                log.warning("answer for unknown capture %s dropped", cid)
+            elif rec["status"] not in RESOLVING:
+                rec.setdefault("history", []).append(
+                    {"at": iso(self._now), "status": rec["status"], "note": f"answer ignored in {rec['status']}"}
+                )
+                self.store.save_capture(rec)
+            else:
+                self._apply_answer(rec, ans)
+            self.store.remove_answer(path)
+
+    def _apply_answer(self, rec: Capture, ans: dict[str, Any]) -> None:
+        ov: dict[str, Any] = rec.setdefault("override", {})
+        kind = ans.get("kind")
+        if kind in ("org", "new_lab", "lab"):
+            for k in ("org_id", "new_lab", "owner_email", "storage", "volume", "new_volume", "section"):
+                ov.pop(k, None)
+        else:
+            for k in ("volume", "new_volume", "section", "storage"):
+                ov.pop(k, None)
+        match kind:
+            case "org":
+                ov["org_id"] = ans["value"]
+            case "new_lab":
+                ov["new_lab"] = ans["value"]
+                ov["owner_email"] = ans["owner_email"]
+            case "lab":
+                ov["lab"] = ans["value"]
+            case "volume":
+                ov["volume"] = ans["value"]
+            case "new_volume":
+                ov["new_volume"] = ans["value"]
+        if ans.get("storage") is not None:
+            ov["storage"] = int(ans["storage"])
+        if ans.get("section") is not None:
+            ov["section"] = int(ans["section"])
+        ov["by"] = ans.get("by")
+        ov["at"] = ans.get("at")
+        rec["asked_at"] = None
+        self._set_status(rec, "complete", f"answer by {ans.get('by')}: {describe_answer(ans)}")
+
+    # --------------------------------------------------------------- jobs
+    def _queue(self, rec: Capture) -> None:
+        """Stage symlinks to the capture's files and write the job request."""
+        section = int(rec["section"])
+        stage_parent = self.config.staging_root / rec["id"]
+        stage = stage_parent / str(section)
+        try:
+            link_capture_files(Path(rec["path"]), stage)
+        except OSError as e:
+            self._fail(rec, f"staging failed: {e}")
+            return
+        volume_dir = rec["volume"]["dir"]
+        request = {
+            "capture": rec["id"],
+            "volume_dir": volume_dir,
+            "staging_dir": str(stage_parent),
+            "section": section,
+            "command": [IMPORT_SCRIPT, volume_dir, str(stage_parent), "-Sections", str(section)],
+        }
+        req_path = self.store.job_request_path(rec["id"])
+        write_json_atomic(req_path, request)
+        rec["job"] = {"request": str(req_path), "result": None}
+        self._set_status(rec, "queued", f"job {req_path.name}")
+        self._emit(rec, "queued", f"{rec['id']}: importing as section {section} of {rec['volume']['name']}")
+
+    def _check_job(self, rec: Capture) -> None:
+        result = read_json(self.store.job_result_path(rec["id"]))
+        if result is None:
+            if rec["status"] == "queued" and self.store.job_started_path(rec["id"]).exists():
+                self._set_status(rec, "importing", "the runner started the job")
+            return
+        rec["job"] = {**(rec.get("job") or {}), "result": result}
+        code = result.get("exit")
+        if code == 0:
+            self._set_status(rec, "built", f"import exit 0, log {result.get('log')}")
+        else:
+            self._fail(rec, f"import exit {code}, log {result.get('log')}")
+
+    def _approver(self, rec: Capture) -> str:
+        """The Slack user who approved this capture's target: the answer's --by, else the lab map entry's ``by``."""
+        by = (rec.get("override") or {}).get("by")
+        if by:
+            return str(by)
+        entry = self._map_lookup(rec.get("lab") or "") or {}
+        return str(entry.get("by") or EXACT_MATCH)
+
+    def _register(self, rec: Capture) -> None:
+        """Register a new volume once its VikingXML URL answers 200; an existing volume needs no Identity write."""
+        volume = rec["volume"]
+        if not volume.get("new"):
+            self._finish(rec)
+            return
+        if self.identity is None:
+            raise IdentityUnavailable("Identity is not configured")
+        if not self.identity.url_answers_200(volume["url"]):
+            log.info("capture %s: %s is not served yet", rec["id"], volume["url"])
+            return
+        org = rec.get("org") or {}
+        description = f"{org.get('name')} TEM captures (capture-watcher)"
+        result = self.identity.create_volume(
+            org.get("id"), volume["name"], description, volume["url"], self._approver(rec)
+        )
+        body = result.body if isinstance(result.body, dict) else {}
+        if result.status in (200, 201):
+            created = "registered" if result.status == 201 else "was already registered"
+            self._set_status(rec, "registered", f"volume {volume['name']} {created} (id {body.get(idn.F_VOL_ID)})")
+            self._finish(rec)
+            return
+        reasons = {
+            409: "the URL is registered under another organization",
+            403: "the organization is not allowed",
+            422: "Identity could not fetch or parse the VikingXML",
+        }
+        if result.status in reasons:
+            self._fail(rec, f"registration refused ({result.status}): {reasons[result.status]}")
+            return
+        raise IdentityUnavailable(f"POST volumes answered {result.status}")
+
+    def _finish(self, rec: Capture) -> None:
+        volume = rec["volume"]
+        parts = [f"{rec['id']}: section {rec['section']} of {volume['name']} built"]
+        if volume.get("new"):
+            parts.append(f"new volume {volume['url']}")
+        owner = (rec.get("org") or {}).get("owner")
+        if owner:
+            parts.append(f"owner {owner}")
+        self._set_status(rec, "done", "")
+        self._emit(rec, "done", ", ".join(parts))
+
+
+def describe_answer(ans: dict[str, Any]) -> str:
+    """The answer as CLI options, with the owner email replaced by "owner set"."""
+    flag = {"org": "--org", "new_lab": "--new-lab", "lab": "--lab", "volume": "--volume", "new_volume": "--new-volume"}
+    parts = [flag.get(str(ans.get("kind")), str(ans.get("kind"))), str(ans.get("value"))]
+    if ans.get("owner_email"):
+        parts.append("(owner set)")
+    if ans.get("storage") is not None:
+        parts += ["--storage", str(ans["storage"])]
+    if ans.get("section") is not None:
+        parts += ["--section", str(ans["section"])]
+    return " ".join(parts)
+
+
+def link_capture_files(capture_dir: Path, stage: Path) -> None:
+    """Make ``stage`` hold a symlink to every file in ``capture_dir`` (no copies; existing correct links kept)."""
+    stage.mkdir(parents=True, exist_ok=True)
+    for entry in os.scandir(capture_dir):
+        if not entry.is_file():
+            continue
+        target = os.path.abspath(entry.path)
+        link = stage / entry.name
+        if link.is_symlink():
+            if os.readlink(link) == target:
+                continue
+            link.unlink()
+        elif link.exists():
+            raise OSError(f"{link} exists and is not a symlink")
+        os.symlink(target, link)
