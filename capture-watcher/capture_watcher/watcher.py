@@ -6,8 +6,8 @@ import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote
 from typing import Any
+from urllib.parse import quote
 
 from capture_watcher import identity as idn
 from capture_watcher import volumes as vol
