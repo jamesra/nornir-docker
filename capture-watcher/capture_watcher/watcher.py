@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 from typing import Any
 
 from capture_watcher import identity as idn
@@ -193,11 +194,15 @@ class Watcher:
         summary: str,
         choices: list[dict[str, str]] | None = None,
         suggested: str | None = None,
+        image: str | None = None,
     ) -> None:
-        """Write a Slack event; ``suggested`` names the choice to offer as a Yes/No first (its label)."""
+        """Write a Slack event; ``suggested`` names the choice to offer as a Yes/No first (its label); ``image`` is an
+        https URL of an image the bot links in the thread."""
         event: dict[str, Any] = {"type": etype, "capture": rec["id"], "summary": summary, "choices": choices or []}
         if suggested is not None:
             event["suggested"] = suggested
+        if image is not None:
+            event["image"] = image
         self.store.write_event(event)
 
     def _fail(self, rec: Capture, reason: str) -> None:
@@ -801,8 +806,39 @@ class Watcher:
             parts.append("the lab owner was emailed an invitation to register")
         elif owner:
             parts.append(f"owner {owner}")
+        for text, image in self._capture_warnings(rec):
+            self._emit(rec, "capture_warning", f"{rec['id']}: {text}", image=image)
         self._set_status(rec, "done", "")
         self._emit(rec, "done", ", ".join(parts))
+
+    def _capture_warnings(self, rec: Capture) -> list[tuple[str, str | None]]:
+        """Capture-quality warnings the build wrote for this section (``capture_warnings`` in its TranslateReport, e.g.
+        tissue warping between captures; James, 2026-12-11: report it to Slack for new captures, with the image).
+
+        Returns ``(text, image URL or None)``; the image is served beside the report under the volume's URL.
+        """
+        volume = rec["volume"]
+        vdir = Path(volume["dir"])
+        base = str(volume.get("url") or "").rsplit("/", 1)[0]
+        section = int(rec["section"])
+        out: list[tuple[str, str | None]] = []
+        seen: set[Path] = set()
+        for name in {str(section), f"{section:04d}"}:
+            for report in sorted(vdir.glob(f"*/{name}/*/*_TranslateReport.json")):
+                if report in seen:
+                    continue
+                seen.add(report)
+                data = read_json(report) or {}
+                warnings = [str(w) for w in data.get("capture_warnings") or []]
+                if not warnings:
+                    continue
+                image = data.get("warp_image")
+                url = None
+                if image and base and (report.parent / str(image)).is_file():
+                    rel = (report.parent / str(image)).relative_to(vdir).as_posix()
+                    url = f"{base}/{quote(rel)}"
+                out.extend((w, url) for w in warnings)
+        return out
 
 
 def describe_answer(ans: dict[str, Any]) -> str:

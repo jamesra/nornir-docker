@@ -506,6 +506,35 @@ def test_job_success_existing_volume(env: Env, needs_symlinks: None) -> None:
     assert types(env) == ["arrived", "queued", "done"]
 
 
+def test_capture_warning_with_image_before_done(env: Env, needs_symlinks: None) -> None:
+    """James (2026-12-11): tissue warping in a new capture is reported to Slack, with the image."""
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    rec = env.rec("Marc__c1")
+    chan = Path(rec["volume"]["dir"]) / "TEM" / f"{rec['section']:04d}" / "TEM"
+    chan.mkdir(parents=True)
+    (chan / "Translated_Prune_Warp.png").write_bytes(b"png")
+    (chan / "Translated_Prune_TranslateReport.json").write_text(
+        json.dumps(
+            {
+                "version": 4,
+                "capture_warnings": ["Tissue warping: 3 overlap(s)"],
+                "warp_image": "Translated_Prune_Warp.png",
+            }
+        ),
+        encoding="utf-8",
+    )
+    env.result("Marc__c1", 0)
+    poll(env)
+    assert types(env)[-2:] == ["capture_warning", "done"]
+    warn = env.outbox()[-2]
+    assert "Tissue warping" in warn["summary"]
+    assert warn["image"] == rec["volume"]["url"].rsplit("/", 1)[0] + (
+        f"/TEM/{rec['section']:04d}/TEM/Translated_Prune_Warp.png"
+    )
+
+
 def test_job_failure(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
     env.capture("Marc/c1", meta=MARC)
