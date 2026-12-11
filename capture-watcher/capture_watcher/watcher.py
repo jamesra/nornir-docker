@@ -1,5 +1,6 @@
 """The watcher's poll: discovery, completeness, lab and volume resolution, staging, job requests, registration."""
 
+import hashlib
 import json
 import logging
 import os
@@ -39,6 +40,10 @@ NEW_LAB_LABEL = "New lab"
 #: James's wording (2026-12-10) for a lab that matches no organization.
 UNKNOWN_LAB_QUESTION = "I don't recognize this lab. Is it a new one, or does it belong to a lab I already know?"
 NEW_VOLUME_LABEL = "New volume"
+#: How long after ``done`` a capture's TranslateReports are re-read for new capture warnings: a section rebuilt by
+#: hand never passes through _finish again, and James wants the lab told whenever warping shows up (2026-12-11:
+#: "When these indicators show up the humans need to be told").
+WARNING_RECHECK = timedelta(days=14)
 
 
 def utc_now() -> datetime:
@@ -108,6 +113,8 @@ class Watcher:
         for rec in list(self._captures.values()):
             if rec["status"] not in TERMINAL:
                 self._advance(rec)
+            elif rec["status"] == "done" and self._recently_done(rec):
+                self._emit_new_warnings(rec)
 
     def _record_found(self, found: Found, first: bool) -> None:
         rec = self._captures.get(found.id)
@@ -806,10 +813,29 @@ class Watcher:
             parts.append("the lab owner was emailed an invitation to register")
         elif owner:
             parts.append(f"owner {owner}")
-        for text, image in self._capture_warnings(rec):
-            self._emit(rec, "capture_warning", f"{rec['id']}: {text}", image=image)
+        self._emit_new_warnings(rec)
         self._set_status(rec, "done", "")
         self._emit(rec, "done", ", ".join(parts))
+
+    def _recently_done(self, rec: Capture) -> bool:
+        """True while the capture's last ``done`` is within :data:`WARNING_RECHECK`."""
+        done_at = [h["at"] for h in rec.get("history", []) if h.get("status") == "done"]
+        return bool(done_at) and self._now - parse_iso(done_at[-1]) < WARNING_RECHECK
+
+    def _emit_new_warnings(self, rec: Capture) -> None:
+        """Emit each capture warning not posted before. ``rec["warned"]`` keeps a digest of every one sent, so a
+        restart or a rebuild that writes the same warning stays quiet, and a new or changed one is posted."""
+        warned: list[str] = rec.setdefault("warned", [])
+        new = False
+        for text, image in self._capture_warnings(rec):
+            digest = hashlib.sha256(f"{text}\n{image or ''}".encode()).hexdigest()[:16]
+            if digest in warned:
+                continue
+            warned.append(digest)
+            new = True
+            self._emit(rec, "capture_warning", f"{rec['id']}: {text}", image=image)
+        if new:
+            self.store.save_capture(rec)
 
     def _capture_warnings(self, rec: Capture) -> list[tuple[str, str | None]]:
         """Capture-quality warnings the build wrote for this section (``capture_warnings`` in its TranslateReport, e.g.

@@ -535,6 +535,30 @@ def test_capture_warning_with_image_before_done(env: Env, needs_symlinks: None) 
     )
 
 
+def test_a_rebuild_after_done_posts_its_new_warning_once(env: Env, needs_symlinks: None) -> None:
+    """James (2026-12-11): "When these indicators show up the humans need to be told", also after a hand rebuild."""
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    env.result("Marc__c1", 0)
+    poll(env)
+    rec = env.rec("Marc__c1")
+    assert types(env)[-1] == "done"
+    chan = Path(rec["volume"]["dir"]) / "TEM" / f"{rec['section']:04d}" / "TEM"
+    chan.mkdir(parents=True, exist_ok=True)
+    report = chan / "Translated_Prune_TranslateReport.json"
+    report.write_text(json.dumps({"version": 4, "capture_warnings": ["Tissue warping: 2 overlap(s)"]}), encoding="utf-8")
+    poll(env, 2)  # the second poll (and a restart) finds the same warning: no repeat
+    assert types(env)[-2:] == ["done", "capture_warning"]
+    report.write_text(json.dumps({"version": 4, "capture_warnings": ["Tissue warping: 5 overlap(s)"]}), encoding="utf-8")
+    poll(env)
+    assert types(env)[-1] == "capture_warning" and "5 overlap" in env.outbox()[-1]["summary"]
+    env.clock.advance(days=15)
+    report.write_text(json.dumps({"version": 4, "capture_warnings": ["Tissue warping: 9 overlap(s)"]}), encoding="utf-8")
+    poll(env)
+    assert "9 overlap" not in env.outbox()[-1]["summary"]  # past WARNING_RECHECK
+
+
 def test_job_failure(env: Env, needs_symlinks: None) -> None:
     env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
     env.capture("Marc/c1", meta=MARC)
