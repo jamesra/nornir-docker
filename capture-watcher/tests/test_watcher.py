@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 import pytest
 
+from capture_watcher import volumes as vol
 from capture_watcher.cli import build_parser
 
 if TYPE_CHECKING:
@@ -383,6 +384,50 @@ def test_section_numbering_with_reservations(env: Env, needs_symlinks: None) -> 
     assert env.rec("Marc__c3")["section"] == 8
 
 
+def _block_volume(vdir: Path, sections: list[int]) -> None:
+    """A volume laid out as nornir writes it: the root names block TEM, whose VolumeData.xml links the sections."""
+    (vdir / "TEM").mkdir(parents=True, exist_ok=True)
+    (vdir / "VolumeData.xml").write_text(
+        '<?xml version="1.0"?>\n<Volume Name="v">\n  <Block_Link Name="TEM" Path="TEM"/>\n</Volume>\n', encoding="utf-8"
+    )
+    links = "".join(f'  <Section_Link Name="{n}" Number="{n}" Path="{n}"/>\n' for n in sections)
+    (vdir / "TEM" / "VolumeData.xml").write_text(
+        f'<?xml version="1.0"?>\n<Block Name="TEM">\n{links}</Block>\n', encoding="utf-8"
+    )
+
+
+def test_used_sections_read_the_block_file(tmp_path: Path) -> None:
+    _block_volume(tmp_path / "v", [261656, 2616562])
+    assert vol.used_sections_in_volume(str(tmp_path / "v")) == {261656, 2616562}
+
+
+def test_section_is_the_block_number(env: Env, needs_symlinks: None) -> None:
+    """James (2026-12-11): section = block number; Dominic__2616568 had been given section 1."""
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    _block_volume(env.storage(2) / "MarcVol", [261656, 2616567])
+    env.capture("Marc/2616568", meta={**MARC, "Block": "2616568"})
+    poll(env, 2)
+    assert env.rec("Marc__2616568")["section"] == 2616568
+
+
+def test_no_block_number_takes_the_next_free_after_block_sections(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    _block_volume(env.storage(2) / "MarcVol", [3, 7])
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    assert env.rec("Marc__c1")["section"] == 8
+
+
+def test_block_number_already_in_the_volume_asks(env: Env) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    _block_volume(env.storage(2) / "MarcVol", [2616567])
+    env.capture("Marc/2616567", meta={**MARC, "Block": "2616567"})
+    poll(env, 2)
+    rec = env.rec("Marc__2616567")
+    assert rec["status"] == "needs_volume" and "Section 2616567" in env.outbox()[-1]["summary"]
+    assert not env.store.job_request_path("Marc__2616567").exists()
+
+
 # ------------------------------------------------------------------ exclude
 def test_exclude_list(env: Env) -> None:
     env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
@@ -391,6 +436,32 @@ def test_exclude_list(env: Env) -> None:
     (env.config.state_path / "exclude.json").write_text(json.dumps(["marcvol"]))
     env.capture("Marc/c1", meta=MARC)
     poll(env, 3)
+    assert env.rec("Marc__c1")["status"] == "excluded"
+    assert not env.store.job_request_path("Marc__c1").exists()
+
+
+def test_answer_reopens_an_excluded_capture(env: Env, needs_symlinks: None) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    poll(env)
+    (env.config.state_path / "exclude.json").write_text(json.dumps(["marcvol"]))
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 3)
+    assert env.rec("Marc__c1")["status"] == "excluded"
+    (env.config.state_path / "exclude.json").write_text(json.dumps([]))
+    answer(env, "Marc__c1", "--volume", "MarcVol", "--section", "4")
+    poll(env, 2)
+    rec = env.rec("Marc__c1")
+    assert rec["status"] == "queued" and rec["section"] == 4
+
+
+def test_answer_on_a_still_excluded_volume_stays_excluded(env: Env) -> None:
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    poll(env)
+    (env.config.state_path / "exclude.json").write_text(json.dumps(["marcvol"]))
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 3)
+    answer(env, "Marc__c1", "--volume", "MarcVol")
+    poll(env, 2)
     assert env.rec("Marc__c1")["status"] == "excluded"
     assert not env.store.job_request_path("Marc__c1").exists()
 

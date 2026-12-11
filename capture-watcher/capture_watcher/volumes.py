@@ -79,15 +79,28 @@ def norm_dir(path: str) -> str:
 
 
 def used_sections_in_volume(vol_dir: str) -> set[int]:
-    """Every ``Number`` attribute of ``Section`` elements in ``<vol_dir>/VolumeData.xml`` (empty if no file)."""
-    path = Path(vol_dir) / VOLUME_DATA_NAME
+    """Every section number in the volume: ``Section``/``Section_Link`` ``Number`` attributes in
+    ``<vol_dir>/VolumeData.xml`` and in each block's ``VolumeData.xml`` its ``Block_Link`` names (sections normally live
+    in ``<vol>/TEM/VolumeData.xml``; Dominic, 2026-12-11). Empty if there is no file."""
     used: set[int] = set()
+    block_paths = _section_numbers(Path(vol_dir) / VOLUME_DATA_NAME, used)
+    for block in block_paths:
+        _section_numbers(Path(vol_dir) / block / VOLUME_DATA_NAME, used)
+    return used
+
+
+def _section_numbers(path: Path, used: set[int]) -> list[str]:
+    """Add the section numbers in one ``VolumeData.xml`` to ``used``; return its ``Block_Link`` paths."""
+    blocks: list[str] = []
     if not path.is_file():
-        return used
+        return blocks
     for _event, elem in ET.iterparse(path, events=("start",)):
-        if elem.tag.rsplit("}", 1)[-1] == "Section":
+        tag = elem.tag.rsplit("}", 1)[-1]
+        if tag in ("Section", "Section_Link"):
             try:
                 used.add(int(str(elem.get("Number", "")).strip()))
             except ValueError:
                 continue
-    return used
+        elif tag == "Block_Link" and elem.get("Path"):
+            blocks.append(str(elem.get("Path")))
+    return blocks

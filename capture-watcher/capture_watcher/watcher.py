@@ -15,7 +15,7 @@ from capture_watcher.discovery import Found, discover
 from capture_watcher.fileio import read_json, write_json_atomic
 from capture_watcher.identity import IdentityApi, IdentityUnavailable
 from capture_watcher.idoc import read_image_names
-from capture_watcher.metadata import investigator, read_metadata
+from capture_watcher.metadata import block_number, investigator, read_metadata
 from capture_watcher.mqtt import TransitionPublisher
 from capture_watcher.state import Capture, StateStore
 
@@ -27,6 +27,9 @@ REMINDER_AFTER = timedelta(hours=24)
 HELD = ("needs_org", "needs_volume")
 TERMINAL = ("ignored", "excluded", "failed", "done")
 RESOLVING = ("complete", *HELD)
+#: An answer also reopens an excluded capture (its volume may have left exclude.json); if the volume is still
+#: excluded, resolving excludes it again.
+ANSWERABLE = (*RESOLVING, "excluded")
 EXACT_MATCH = "exact-match"
 #: approvedBySlackUserId for a volume created with no Slack answer (a known lab with no volume yet; James: existing
 #: labs need no approval). Identity refuses it on organizational units, which always need a person's approval.
@@ -572,6 +575,14 @@ class Watcher:
     def _next_free(self, rec: Capture, vdir: str) -> int:
         return max(self._used_sections(rec, vdir) | {0}) + 1
 
+    def _default_section(self, rec: Capture, vdir: str) -> int:
+        """The capture's block number when it is free in the volume (James: section = block number), else the next
+        free number."""
+        block = block_number(rec.get("metadata") or {})
+        if block is not None and block not in self._used_sections(rec, vdir):
+            return block
+        return self._next_free(rec, vdir)
+
     def _resolve_section(self, rec: Capture, volume: dict[str, Any]) -> int | None:
         ov: dict[str, Any] = rec.get("override") or {}
         if ov.get("section") is not None:
@@ -584,7 +595,20 @@ class Watcher:
                 )
                 return None
             return n
-        return self._next_free(rec, volume["dir"])
+        block = block_number(rec.get("metadata") or {})
+        if block is not None and block in self._used_sections(rec, volume["dir"]):
+            # Already in the volume (e.g. imported by hand): ask rather than import it again under a new number.
+            org = self._org_by_id((rec.get("org") or {}).get("id")) or {}
+            vols = list(org.get(idn.F_ORG_VOLUMES) or [])
+            self._ask_volume(
+                rec,
+                org,
+                vols,
+                f"Section {block} (this capture's block) is already in {volume['name']}. Which volume?",
+                force=True,
+            )
+            return None
+        return self._default_section(rec, volume["dir"])
 
     def _ask_volume(
         self,
@@ -611,7 +635,7 @@ class Watcher:
                 )
                 args = ["--volume", name]
                 if vdir is not None:
-                    args += ["--section", str(self._next_free(rec, vdir))]
+                    args += ["--section", str(self._default_section(rec, vdir))]
                 out.append({"label": name, "value": argv_value(args)})
             storage = self._default_storage(vols)
             new_name = vol.lab_folder_name(str(org.get(idn.F_ORG_NAME) or "")) + "_" + self._now.strftime("%Y%m%d")
@@ -644,7 +668,7 @@ class Watcher:
             rec = self._captures.get(cid)
             if rec is None:
                 log.warning("answer for unknown capture %s dropped", cid)
-            elif rec["status"] not in RESOLVING:
+            elif rec["status"] not in ANSWERABLE:
                 rec.setdefault("history", []).append(
                     {"at": iso(self._now), "status": rec["status"], "note": f"answer ignored in {rec['status']}"}
                 )
