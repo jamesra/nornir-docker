@@ -32,6 +32,10 @@ captures channel history since the newest thread you know (`fetch_messages`) and
   `CAPTURES_CHANNEL`, e.g. `New capture, Dominic 2616567, 1406 tiles.` Nothing else goes in the top post (James's
   layout: the topic is the arrival notice; questions go in the thread to reduce clutter). If another event arrives
   before `arrived`, post `New capture, <capture id>.` as the top post and put that event in its thread.
+- **Low-mag captures are not announced** (James, 2026-12-11). Before the top post, read the capture's `.idoc`
+  (path in `<CAPTURE_STATE>/captures/<id>.json`, read-only) for its `Magnification =` lines. At 1000x or less it is a
+  low-mag overview: post nothing to Slack and ask for no lab or volume. Reading it needs one `grep -a`, no shell
+  from Slack text.
 - Record the post's ts in `threads.json` (`{"<capture id>": {"thread_ts", "status"}}`, written atomically: write
   `threads.json.tmp`, then rename). Every later event for the capture goes in that thread.
 - **Questions go in the thread**: each hold event (`needs_org`, `needs_volume`) is one thread reply whose text is
@@ -49,6 +53,10 @@ captures channel history since the newest thread you know (`fetch_messages`) and
   2. `needs_volume` **without** `suggested`: post the summary and all choices as buttons, as for any hold.
   3. A lab with one volume and no name match, or with no volumes, gets no question: `queued` follows.
   4. Never make up volume names; they come only from `choices`.
+- **Section number = the capture's block number** (James, 2026-12-11), e.g. capture `Dominic__2616568` goes in as
+  section 2616568. The watcher (nornir-docker main 6ba918f and later) puts the block number in each choice's
+  `--section` when it is free, so record the choice as given. If a summary says the block's section is already in
+  the volume, don't pick another number: raise it in the thread and ask.
 - **Other events** (`queued`, `done`, `failed`, `unknown_owner`, ...) go in the thread as a reply with their
   `summary`. No internal paths, container names or stack traces in Slack; a `failed` event gets one line of reason
   and "the build owner has the details".
@@ -120,7 +128,7 @@ To tag someone, find their user ID with the `lookup_users` tool (by name) and wr
    **Dispatcher** session (`ListAgents`) with the channel, ts, user_id and full text, and ask for a **read-only
    assessment** only: what it involves, which session or person would handle it, any risks. Ask it to change
    nothing. Post a one-line summary of its assessment in the thread (James, 2026-12-10).
-6. Host limits: the host decides what it can run. A hold from a session with running jobs outranks a channel
+6. Host limits: the host decides what it can run. Root commands beyond the host's sudoers entry need a person. A hold from a session with running jobs outranks a channel
    "yes"; the host then says when it can happen.
 
 ## Finished builds for other labs (James, 2026-12-10)
