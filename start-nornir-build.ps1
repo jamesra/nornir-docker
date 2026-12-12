@@ -13,7 +13,8 @@
   Docker image. Default: GPU probe -> nornir:cupy or nornir:prod. Use nornir:dev-cursor-base with -Clone for live packages.
 
 .PARAMETER Version
-  Version label in the workspace folder name (sanitized). Default: monorepo VERSION or 'local'.
+  Version label in the workspace folder name (sanitized). Default: the image's org.opencontainers.image.version
+  label (the installed release), else monorepo VERSION, else 'local'. With -Clone: -CloneBranch, else VERSION.
 
 .PARAMETER Clone
   Host-side git clone into the unique workspace (for -Image nornir:dev-cursor-base). Default image baked packages leave an empty /workspace.
@@ -100,14 +101,65 @@ function Sanitize-NornirVersionLabel {
     return $s
 }
 
+# Image selection. -NoGpu / -Gpu win; then an explicit NORNIR_DOCKER_GPU (1 or 0, e.g. from
+# <stack>.run.env through stack.ps1); the GPU probe runs only when the variable is unset.
+$useGpu = $false
+$gpuSetting = "$env:NORNIR_DOCKER_GPU".Trim()
+if ($NoGpu) {
+    $useGpu = $false
+    Remove-Item Env:NORNIR_DOCKER_GPU -ErrorAction SilentlyContinue
+}
+elseif ($Gpu) {
+    $useGpu = $true
+    $env:NORNIR_DOCKER_GPU = '1'
+}
+elseif ($gpuSetting -eq '1') {
+    $useGpu = $true
+    Write-Host 'GPU: NORNIR_DOCKER_GPU=1 (probe skipped)'
+}
+elseif ($gpuSetting -eq '0') {
+    $useGpu = $false
+    Write-Host 'GPU: NORNIR_DOCKER_GPU=0 (probe skipped)'
+}
+elseif ($gpuSetting) {
+    Write-Error "NORNIR_DOCKER_GPU must be 1 (GPU), 0 (CPU) or unset (probe); got '$gpuSetting'."
+}
+else {
+    & (Join-Path $PSScriptRoot 'Test-NornirGpu.ps1') -Quiet | Out-Null
+    $useGpu = ($env:NORNIR_DOCKER_GPU -eq '1')
+}
+
+if ([string]::IsNullOrWhiteSpace($Image)) {
+    if ($Clone) {
+        $Image = 'nornir:dev-cursor-base'
+    }
+    elseif ($useGpu) {
+        $Image = 'nornir:cupy'
+    }
+    else {
+        $Image = 'nornir:prod'
+    }
+}
+Write-Host "Image: $Image (GPU=$useGpu)"
+
 # Resolve version label
 if ([string]::IsNullOrWhiteSpace($Version)) {
     if (-not [string]::IsNullOrWhiteSpace($CloneBranch)) {
         $Version = $CloneBranch
     }
     else {
+        # Name the folder after the release baked into the image (its OCI version label), not the host
+        # checkout's VERSION file, which lags the installed image.
         $versionPath = Join-Path $RepoRoot 'VERSION'
-        if (Test-Path -LiteralPath $versionPath) {
+        $imageVersion = $null
+        if (-not $Clone) {
+            $imageVersion = (& docker image inspect $Image --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>$null)
+            if ($LASTEXITCODE -ne 0) { $imageVersion = $null }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($imageVersion) -and $imageVersion -ne '<no value>') {
+            $Version = $imageVersion.Trim()
+        }
+        elseif (Test-Path -LiteralPath $versionPath) {
             $Version = (Get-Content -LiteralPath $versionPath -Raw).Trim()
         }
         else {
@@ -153,47 +205,6 @@ if ($Clone) {
 else {
     $null = New-Item -ItemType Directory -Force -Path $sessionDir
 }
-
-# Image selection. -NoGpu / -Gpu win; then an explicit NORNIR_DOCKER_GPU (1 or 0, e.g. from
-# <stack>.run.env through stack.ps1); the GPU probe runs only when the variable is unset.
-$useGpu = $false
-$gpuSetting = "$env:NORNIR_DOCKER_GPU".Trim()
-if ($NoGpu) {
-    $useGpu = $false
-    Remove-Item Env:NORNIR_DOCKER_GPU -ErrorAction SilentlyContinue
-}
-elseif ($Gpu) {
-    $useGpu = $true
-    $env:NORNIR_DOCKER_GPU = '1'
-}
-elseif ($gpuSetting -eq '1') {
-    $useGpu = $true
-    Write-Host 'GPU: NORNIR_DOCKER_GPU=1 (probe skipped)'
-}
-elseif ($gpuSetting -eq '0') {
-    $useGpu = $false
-    Write-Host 'GPU: NORNIR_DOCKER_GPU=0 (probe skipped)'
-}
-elseif ($gpuSetting) {
-    Write-Error "NORNIR_DOCKER_GPU must be 1 (GPU), 0 (CPU) or unset (probe); got '$gpuSetting'."
-}
-else {
-    & (Join-Path $PSScriptRoot 'Test-NornirGpu.ps1') -Quiet | Out-Null
-    $useGpu = ($env:NORNIR_DOCKER_GPU -eq '1')
-}
-
-if ([string]::IsNullOrWhiteSpace($Image)) {
-    if ($Clone) {
-        $Image = 'nornir:dev-cursor-base'
-    }
-    elseif ($useGpu) {
-        $Image = 'nornir:cupy'
-    }
-    else {
-        $Image = 'nornir:prod'
-    }
-}
-Write-Host "Image: $Image (GPU=$useGpu)"
 
 # Shared net-mounts env
 $envPaths = Get-NornirDevRunEnvFilePaths -ScriptsRepoRoot $RepoRoot -DockerUserRoot $DockerUserRoot
