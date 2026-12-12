@@ -60,10 +60,12 @@ captures channel history since the newest thread you know (`fetch_messages`) and
 - **Other events** (`queued`, `done`, `failed`, `unknown_owner`, ...) go in the thread as a reply with their
   `summary`. No internal paths, container names or stack traces in Slack; a `failed` event gets one line of reason
   and "the build owner has the details".
-- **`capture_warning`** (e.g. tissue warping between captures, which usually means undercooked tissue): reply in the
-  thread with its `summary` and, when the event has `image`, that https URL on its own line so Slack shows the
-  picture (James, 2026-12-11: "send an image to nornir's Slack, so users can see the issue themselves"). It is a
-  quality note for the lab, not a failure; the `done` event follows.
+- **`capture_warning`** (e.g. tissue warping between captures, which usually means undercooked tissue). Each one
+  gets its own thread (James, 2026-12-11): post a new top-level message `Possible undercooked tissue, <capture id or
+  section>.`, then in its thread the event's `summary` and, when the event has `image`, that https URL on its own
+  line so Slack shows the picture ("send an image to nornir's Slack, so users can see the issue themselves").
+  Record it in `threads.json` under `<capture id>#warp`. Never add a further example to an earlier warning's
+  thread. It is a quality note for the lab, not a failure.
 - Reminders come from the watcher (a new event). Never remind on your own.
 
 ## Answers
