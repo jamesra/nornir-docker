@@ -9,6 +9,7 @@ from urllib.parse import quote
 import pytest
 
 from capture_watcher import volumes as vol
+from capture_watcher import watcher as watcher_mod
 from capture_watcher.cli import build_parser
 
 if TYPE_CHECKING:
@@ -506,6 +507,24 @@ def test_job_success_existing_volume(env: Env, needs_symlinks: None) -> None:
     assert types(env) == ["arrived", "queued", "done"]
 
 
+def test_a_built_section_gets_a_warp_check_job(env: Env, needs_symlinks: None) -> None:
+    """James (2026-12-12): the warp spot check is its own pipeline, run as a job the watcher queues."""
+    env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
+    env.capture("Marc/c1", meta=MARC)
+    poll(env, 2)
+    store = env.store
+    job_id = "Marc__c1" + watcher_mod.WARP_CHECK_JOB_SUFFIX
+    assert not store.job_request_path(job_id).exists()  # not before the import succeeds
+    env.result("Marc__c1", 0)
+    poll(env)
+    rec = env.rec("Marc__c1")
+    request = json.loads(store.job_request_path(job_id).read_text(encoding="utf-8"))
+    assert request["command"] == [
+        "nornir-build", rec["volume"]["dir"], *watcher_mod.WARP_CHECK_ARGS, "-Sections", str(rec["section"])
+    ]
+    assert types(env)[-1] == "done"  # done does not wait for the check
+
+
 def test_capture_warning_with_image_before_done(env: Env, needs_symlinks: None) -> None:
     """James (2026-12-11): tissue warping in a new capture is reported to Slack, with the image."""
     env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
@@ -514,13 +533,13 @@ def test_capture_warning_with_image_before_done(env: Env, needs_symlinks: None) 
     rec = env.rec("Marc__c1")
     chan = Path(rec["volume"]["dir"]) / "TEM" / f"{rec['section']:04d}" / "TEM"
     chan.mkdir(parents=True)
-    (chan / "Translated_Prune_Warp.png").write_bytes(b"png")
-    (chan / "Translated_Prune_TranslateReport.json").write_text(
+    (chan / "Translated_Prune_WarpCheck.png").write_bytes(b"png")
+    (chan / "Translated_Prune_WarpCheck.json").write_text(
         json.dumps(
             {
-                "version": 4,
-                "capture_warnings": ["Tissue warping: 3 overlap(s)"],
-                "warp_image": "Translated_Prune_Warp.png",
+                "version": 1,
+                "capture_warnings": ["Tissue warping: 3 of 40 checked overlap(s)"],
+                "warp_image": "Translated_Prune_WarpCheck.png",
             }
         ),
         encoding="utf-8",
@@ -531,12 +550,14 @@ def test_capture_warning_with_image_before_done(env: Env, needs_symlinks: None) 
     warn = env.outbox()[-2]
     assert "Tissue warping" in warn["summary"]
     assert warn["image"] == rec["volume"]["url"].rsplit("/", 1)[0] + (
-        f"/TEM/{rec['section']:04d}/TEM/Translated_Prune_Warp.png"
+        f"/TEM/{rec['section']:04d}/TEM/Translated_Prune_WarpCheck.png"
     )
 
 
 def test_a_rebuild_after_done_posts_its_new_warning_once(env: Env, needs_symlinks: None) -> None:
-    """James (2026-12-11): "When these indicators show up the humans need to be told", also after a hand rebuild."""
+    """James (2026-12-11): "When these indicators show up the humans need to be told", also after a hand rebuild.
+
+    Uses a TranslateReport, which carried the warnings before the WarpCheck pipeline (2026-12-12)."""
     env.identity.add_org(1, "Marc", volumes=[vol_entry(2, "MarcVol")])
     env.capture("Marc/c1", meta=MARC)
     poll(env, 2)

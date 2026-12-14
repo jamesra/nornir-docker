@@ -25,6 +25,11 @@ log = logging.getLogger(__name__)
 
 #: The import wrapper as installed on PATH in nornir-build (/root/scripts; the .sh exists only in the source tree).
 IMPORT_SCRIPT = "TEMBuild-import"
+#: After a section builds, the warp spot check runs as its own job (James, 2026-12-12: "let's have it as a job the
+#: watcher does"); its capture_warnings are posted by the same re-read as the build's (_emit_new_warnings).
+WARP_CHECK_ARGS = ["WarpCheck", "-InputFilter", "Quantized", "-Downsample", "4", "-Channels", "TEM"]
+#: Job ids of warp checks are the capture's id with this suffix (<state>/jobs/<id>.warpcheck.json).
+WARP_CHECK_JOB_SUFFIX = ".warpcheck"
 REMINDER_AFTER = timedelta(hours=24)
 HELD = ("needs_org", "needs_volume")
 TERMINAL = ("ignored", "excluded", "failed", "done")
@@ -40,7 +45,7 @@ NEW_LAB_LABEL = "New lab"
 #: James's wording (2026-12-10) for a lab that matches no organization.
 UNKNOWN_LAB_QUESTION = "I don't recognize this lab. Is it a new one, or does it belong to a lab I already know?"
 NEW_VOLUME_LABEL = "New volume"
-#: How long after ``done`` a capture's TranslateReports are re-read for new capture warnings: a section rebuilt by
+#: How long after ``done`` a capture's reports (WarpCheck, and TranslateReports before 2026-12-12) are re-read for new capture warnings: a section rebuilt by
 #: hand never passes through _finish again, and James wants the lab told whenever warping shows up (2026-12-11:
 #: "When these indicators show up the humans need to be told").
 WARNING_RECHECK = timedelta(days=14)
@@ -753,9 +758,28 @@ class Watcher:
         rec["job"] = {**(rec.get("job") or {}), "result": result}
         code = result.get("exit")
         if code == 0:
+            self._queue_warp_check(rec)
             self._set_status(rec, "built", f"import exit 0, log {result.get('log')}")
         else:
             self._fail(rec, f"import exit {code}, log {result.get('log')}")
+
+    def _queue_warp_check(self, rec: Capture) -> None:
+        """Write the warp spot-check job for a built section; the runner runs it after the import, under the same
+        build lock. Its result is not waited on: the warnings it writes are posted when they appear."""
+        job_id = rec["id"] + WARP_CHECK_JOB_SUFFIX
+        request = {
+            "capture": rec["id"],
+            "volume_dir": rec["volume"]["dir"],
+            "section": int(rec["section"]),
+            "command": ["nornir-build", rec["volume"]["dir"], *WARP_CHECK_ARGS, "-Sections", str(rec["section"])],
+        }
+        req_path = self.store.job_request_path(job_id)
+        # A rebuilt capture gets a fresh check: clear the last one's result and the runner's markers.
+        started = self.store.job_started_path(job_id)
+        for old in (self.store.job_result_path(job_id), started, started.with_suffix(".launched")):
+            old.unlink(missing_ok=True)
+        write_json_atomic(req_path, request)
+        rec["warp_job"] = str(req_path)
 
     def _approver(self, rec: Capture) -> str:
         """The Slack user who approved this capture's target: the answer's --by, else the lab map entry's ``by``.
@@ -838,8 +862,9 @@ class Watcher:
             self.store.save_capture(rec)
 
     def _capture_warnings(self, rec: Capture) -> list[tuple[str, str | None]]:
-        """Capture-quality warnings the build wrote for this section (``capture_warnings`` in its TranslateReport, e.g.
+        """Capture-quality warnings written for this section (``capture_warnings`` in its WarpCheck report, e.g.
         tissue warping between captures; James, 2026-12-11: report it to Slack for new captures, with the image).
+        TranslateReports carried them until the warp test became its own pipeline (2026-12-12); older ones still do.
 
         Returns ``(text, image URL or None)``; the image is served beside the report under the volume's URL.
         """
@@ -850,7 +875,8 @@ class Watcher:
         out: list[tuple[str, str | None]] = []
         seen: set[Path] = set()
         for name in {str(section), f"{section:04d}"}:
-            for report in sorted(vdir.glob(f"*/{name}/*/*_TranslateReport.json")):
+            reports = [*vdir.glob(f"*/{name}/*/*_WarpCheck.json"), *vdir.glob(f"*/{name}/*/*_TranslateReport.json")]
+            for report in sorted(reports):
                 if report in seen:
                     continue
                 seen.add(report)
