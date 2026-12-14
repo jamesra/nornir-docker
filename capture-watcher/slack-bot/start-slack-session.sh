@@ -42,7 +42,7 @@ python3 - "$state/mcp.json" "$bot" "$bun" "$server" "$state" <<'EOF'
 import json, sys
 path, bot, bun, server, state = sys.argv[1:]
 with open(path, "w", encoding="utf-8") as f:
-    json.dump({"mcpServers": {bot: {"command": bun, "args": [server], "env": {"SLACK_STATE_DIR": state}}}}, f, indent=2)
+    json.dump({"mcpServers": {bot: {"command": bun, "args": [server], "env": {"SLACK_STATE_DIR": state, "SLACK_AUDIT_LOG": state + "/audit.log"}}}}, f, indent=2)
     f.write("\n")
 EOF
 
