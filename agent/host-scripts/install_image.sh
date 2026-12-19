@@ -18,9 +18,14 @@ busy && { echo "ABORT busy (ask the owning sessions first):"; show_jobs; exit 2;
 pwsh -NoLogo -NoProfile -File /srv/docker/stack.ps1 nornir-build pull 2>&1 | tail -1
 d=$(docker image inspect nornir:cupy --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{.RepoDigests}}'); echo "$d"
 echo "$d" | grep -q "$W" || { echo "ABORT digest mismatch"; exit 3; }
-for i in 1 2; do busy && { echo ABORT busy; exit 2; }
-  pwsh -NoLogo -NoProfile -File /srv/docker/stack.ps1 nornir-build rebuild 2>&1 | tail -1; sleep 5
-  img=$(docker inspect nornir-build --format '{{.Image}}'); echo "try $i: $img"; [ "$img" = "$W" ] && break; done
+# No docker exec between tries: the container is being replaced, and an exec into it fails (runc setns on the old pid).
+# Wait for the new container to be running on the new image before deciding a try failed.
+for i in 1 2; do
+  pwsh -NoLogo -NoProfile -File /srv/docker/stack.ps1 nornir-build rebuild 2>&1 | tail -1
+  for _ in $(seq 24); do
+    img=$(docker inspect nornir-build --format '{{.Image}} {{.State.Status}}' 2>/dev/null)
+    [ "$img" = "$W running" ] && break; sleep 5; done
+  img=${img%% *}; echo "try $i: $img"; [ "$img" = "$W" ] && break; done
 [ "$img" = "$W" ] || { echo "ABORT rebuild failed"; exit 4; }
 timeout 180 bash -c 'until docker logs nornir-build 2>&1 | grep -q drop_sys_admin; do sleep 5; done'
 docker inspect nornir-build --format '{{.State.Status}} {{range .Mounts}}{{if eq .Destination "/workspace"}}{{.Source}}{{end}}{{end}}'
