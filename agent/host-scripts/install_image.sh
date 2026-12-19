@@ -6,6 +6,8 @@ W=$1
 busy(){ docker exec nornir-build bash -c 'ps -eo args | grep -qE "^([^ ]*/)?(python[0-9.]*|nornir-build) "'; }
 show_jobs(){
   docker exec nornir-build bash -c 'ps -eo pid,etime,args | grep -E "^ *[0-9]+ +[-0-9:]+ ([^ ]*/)?(python[0-9.]*|nornir-build) " | grep -v forkserver | cut -c1-170'
+  # forkserver trees whose parent died (PPID 1) also count as busy; list their roots so they can be checked for 0% CPU and killed by PID
+  docker exec nornir-build bash -c 'r=$(ps -eo ppid,pid,etime,args | awk "\$1==1 && /[f]orkserver import main/ {print \$2\" (\"\$3\")\"}" | tr "\n" " "); [ -n "$r" ] && echo "orphan forkserver roots (PPID 1; kill -9 root and children if idle): $r"'
   h=$(docker inspect nornir-build --format '{{.Config.Hostname}}')
   docker exec nornir-dashboard-mosquitto-1 sh -c 'timeout 5 mosquitto_sub -h localhost -t "nornir/run/+/meta" -W 4 2>/dev/null' |
     H="$h" python3 -c 'import json,os,sys
