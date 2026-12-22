@@ -36,7 +36,11 @@ INVALID_OWNER_EMAIL = (
     "invalid_owner_email"  # with invites: an unknown email is invited, only a malformed one is refused
 )
 
+# Seconds an Identity request may take before the poll gives up and retries next interval.
+# PROVISIONAL: no recorded source; settle by timing Identity token and WebApi calls.
 HTTP_TIMEOUT_S = 30.0
+# Seconds before the token's expiry at which it is treated as expired, so a request never carries a stale token.
+# PROVISIONAL: no recorded source; settle from the clock skew and request time seen against Identity.
 TOKEN_MARGIN_S = 60.0
 
 

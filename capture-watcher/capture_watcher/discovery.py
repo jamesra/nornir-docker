@@ -7,6 +7,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+# Folder levels below a lab/person folder searched for a ``<name>.idoc``.
+# PROVISIONAL: no recorded source; settle from the deepest capture folder in the drop roots.
 MAX_DEPTH = 3
 
 

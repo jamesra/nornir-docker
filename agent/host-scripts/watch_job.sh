@@ -9,6 +9,10 @@
 # By default only lines written after start count; -s scans whole files (fresh logs; catches failures
 # that happened before the watcher started). Don't use -s on logs appended across runs.
 MARK=""; CNT=0; FROMSTART=0; NOTE=""
+POLL_S=60       # seconds between passes over the logs
+HIT_LINES=3     # failure lines quoted per log and per message
+# Message length limits (characters). PROVISIONAL: display sizes, settle from what a session message shows whole.
+HIT_LINE_CHARS=250; LAST_LINE_CHARS=150; ENDED_CHARS=800
 while getopts "m:n:st:" o; do case $o in m) MARK=$OPTARG;; n) CNT=$OPTARG;; s) FROMSTART=1;; t) NOTE=$OPTARG;; *) exit 2;; esac; done
 shift $((OPTIND-1))
 S=$1; L=$2; DONE=$3; shift 3; PATTERNS=("$@")
@@ -30,15 +34,15 @@ done_now(){
 while true; do
   hits=""
   while IFS= read -r f; do
-    h=$(tail -c +$(( ${pos[$f]:-0} + 1 )) "$f" | grep -E "$FAIL" | grep -v -E "$NOTFAIL" | head -3 | sed "s|^|$(basename "$f"): |")
+    h=$(tail -c +$(( ${pos[$f]:-0} + 1 )) "$f" | grep -E "$FAIL" | grep -v -E "$NOTFAIL" | head -n "$HIT_LINES" | sed "s|^|$(basename "$f"): |")
     pos[$f]=$(stat -c %s "$f"); [ -n "$h" ] && hits+="$h"$'\n'
   done < <(logs)
   if [ -n "$hits" ]; then
-    "$N" "$S" "[watch $L] FAILED at $(date +%T): $(echo "$hits" | head -3 | cut -c1-250 | tr '\n' ' ')"; exit 1
+    "$N" "$S" "[watch $L] FAILED at $(date +%T): $(echo "$hits" | head -n "$HIT_LINES" | cut -c1-"$HIT_LINE_CHARS" | tr '\n' ' ')"; exit 1
   fi
   if done_now; then
-    t=""; while IFS= read -r f; do t+=" | $(basename "$f"): $(tail -1 "$f" | cut -c1-150)"; done < <(logs)
-    "$N" "$S" "[watch $L] ENDED at $(date +%T).${t:0:800}${NOTE:+ Next: $NOTE}"; exit 0
+    t=""; while IFS= read -r f; do t+=" | $(basename "$f"): $(tail -1 "$f" | cut -c1-"$LAST_LINE_CHARS")"; done < <(logs)
+    "$N" "$S" "[watch $L] ENDED at $(date +%T).${t:0:$ENDED_CHARS}${NOTE:+ Next: $NOTE}"; exit 0
   fi
-  sleep 60
+  sleep "$POLL_S"
 done

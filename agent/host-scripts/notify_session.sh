@@ -10,7 +10,9 @@ cd /tmp || exit 1
 # tmux sessions started after a reboot lack ~/.local/bin (where claude lives): every notice failed with
 # "timeout: failed to execute process" and no watcher alert arrived for hours (srv, 2026-11-21).
 export PATH="$PATH:$HOME/.local/bin"
-out=$(timeout 300 claude -p "Use the SendMessage tool to send this exact text to the session named \"$S\" (run ListAgents first if the name doesn't resolve). Text:
+# Seconds the headless claude run may take. PROVISIONAL: settle by timing sends.
+SEND_TIMEOUT_S=300
+out=$(timeout "$SEND_TIMEOUT_S" claude -p "Use the SendMessage tool to send this exact text to the session named \"$S\" (run ListAgents first if the name doesn't resolve). Text:
 $T
 Reply with only OK or the error." --allowedTools 'SendMessage,ListAgents,ToolSearch' 2>&1)
 printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$S" "${T//$'\n'/ }" "${out//$'\n'/ }" >> "$LOG"
