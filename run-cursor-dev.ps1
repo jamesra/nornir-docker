@@ -18,13 +18,22 @@
 .PARAMETER Clone
   Run the cursor-dev-clone service (isolated clone in named volume) instead of cursor-dev (bind-mounted repo root).
 
+.PARAMETER Command
+  Shell text to run non-interactively after the entry script (installs, mounts) has run, in /workspace. No TTY is
+  allocated, and the script exits with the command's exit code. For tests in CI-like use and for agents.
+
 .PARAMETER RemainingArgs
-  Passed to the container after the service name (e.g. an alternate command).
+  Passed to the container after the service name (e.g. an alternate command). Not combined with -Command.
+
+.EXAMPLE
+  .\nornir-docker\run-cursor-dev.ps1 -Command 'pytest nornir-shared/tests -q'
 #>
 param(
     [switch]$Gpu,
 
     [switch]$Clone,
+
+    [string]$Command,
 
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$RemainingArgs
@@ -74,16 +83,28 @@ if (-not [string]::IsNullOrWhiteSpace($userRoot)) {
     }
 }
 
+if ($Command -and $RemainingArgs) {
+    Write-Error "-Command can't be combined with extra arguments; put the whole command in -Command."
+}
+
 $runArgs = @(
     'compose'
 ) + $composeFiles + @(
     'run', '--rm'
 )
+if ($Command) {
+    # No TTY: the run is non-interactive and its output is captured.
+    $runArgs += '-T'
+}
 if ($Gpu) {
     $runArgs += @('--gpus', 'all')
 }
 $serviceName = if ($Clone) { 'cursor-dev-clone' } else { 'cursor-dev' }
 $runArgs += $serviceName
+if ($Command) {
+    # Replacing the compose `command:` drops the entry script, so name it again and hand it the command.
+    $runArgs += @('/bin/bash', '/usr/local/bin/cursor-dev-entry.sh', 'bash', '-c', $Command)
+}
 foreach ($a in $RemainingArgs) {
     $runArgs += $a
 }
