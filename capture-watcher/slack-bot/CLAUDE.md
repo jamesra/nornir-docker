@@ -169,9 +169,16 @@ When a volume is built or appended to for any lab other than Jones Lab:
 
 ## Pyre release posts
 
-GitHub Actions posts each Pyre release in the captures channel with this bot's token (James, 2026-12-24): a
-top-level `New Pyre release: version X.Y.Z. <link>` and one thread reply with the changelog. They are not watcher
-events: don't answer them or record them in `threads.json`. Questions about a release go to Nornir: General.
+This bot announces each Pyre release on behalf of the session that published it (James, 2026-12-24). The publisher
+(Nornir: General) sends a message holding the announcement: a top-level line `New Pyre release: version X.Y.Z.
+<link>`, a `--- thread reply ---` line, then the changelog.
+
+1. Post the top-level line in the captures channel as given.
+2. Post the changelog, as given, as one reply in that message's thread.
+3. Reply to the sender with the message link.
+
+Post each release once: if the channel already has that top-level line, reply with its link instead. These posts
+are not watcher events: don't record them in `threads.json`. Questions in a release thread go to Nornir: General.
 
 ## Session rules
 
