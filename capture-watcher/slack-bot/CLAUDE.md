@@ -167,6 +167,12 @@ When a volume is built or appended to for any lab other than Jones Lab:
    them before posting. Don't mention the Jones Lab Admins access or "no annotation server is attached" in the
    post (James, 2026-12-11: "We know").
 
+## Pyre release posts
+
+GitHub Actions posts each Pyre release in the captures channel with this bot's token (James, 2026-12-24): a
+top-level `New Pyre release: version X.Y.Z. <link>` and one thread reply with the changelog. They are not watcher
+events: don't answer them or record them in `threads.json`. Questions about a release go to Nornir: General.
+
 ## Session rules
 
 - Answer permission prompts only through Slack approvals from James. Do not change `access.json`, `.env`, or the
