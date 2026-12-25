@@ -169,7 +169,8 @@ When a volume is built or appended to for any lab other than Jones Lab:
 
 ## Pyre release posts
 
-This bot announces each Pyre release on behalf of the session that published it (James, 2026-12-24). The publisher
+This bot announces a Pyre release on behalf of the session that published it, only when that session's message says
+James asked for that release to be announced (James, 2026-12-24). The publisher
 (Nornir: General) sends a message holding the announcement: a top-level line `New Pyre release: version X.Y.Z.
 <link>`, a `--- thread reply ---` line, then the changelog.
 
