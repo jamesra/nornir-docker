@@ -22,6 +22,15 @@ FAIL='STOPPED|FAILED|Traceback|OCI runtime|Error response|No such container|Kill
 # warnings, not failures (false FAILED on RC1, 2026-11-21). A real failure still ends in a Traceback or FAILED line.
 NOTFAIL='GPU (still )?out of memory'
 N="$(cd "$(dirname "$0")" && pwd)/notify_session.sh"
+# Send the notice; if it can't be delivered, save it as FAILED-NOTICE-<label>-<time>.txt in the job's folder (the
+# first log's folder, else the watcher's) and tell the Dispatcher where it is, so a lost FAILED is still seen.
+tell(){
+  "$N" "$S" "$1" && return
+  local d f; d=$(dirname "$(logs | head -n 1)"); [ -d "$d" ] && [ -w "$d" ] || d=$PWD
+  f="$d/FAILED-NOTICE-${L//[^A-Za-z0-9._-]/_}-$(date +%Y%m%d-%H%M%S).txt"
+  printf 'Undelivered to: %s\n%s\n' "$S" "$1" > "$f"
+  "$N" "Dispatcher" "Undelivered watcher notice for session \"$S\", saved in $f: $1"
+}
 declare -A pos
 logs(){ local p f; for p in "${PATTERNS[@]}"; do for f in $p; do [ -f "$f" ] && echo "$f"; done; done | sort -u; }
 [ $FROMSTART = 1 ] || while IFS= read -r f; do pos[$f]=$(stat -c %s "$f"); done < <(logs)
@@ -38,11 +47,11 @@ while true; do
     pos[$f]=$(stat -c %s "$f"); [ -n "$h" ] && hits+="$h"$'\n'
   done < <(logs)
   if [ -n "$hits" ]; then
-    "$N" "$S" "[watch $L] FAILED at $(date +%T): $(echo "$hits" | head -n "$HIT_LINES" | cut -c1-"$HIT_LINE_CHARS" | tr '\n' ' ')"; exit 1
+    tell "[watch $L] FAILED at $(date +%T): $(echo "$hits" | head -n "$HIT_LINES" | cut -c1-"$HIT_LINE_CHARS" | tr '\n' ' ')"; exit 1
   fi
   if done_now; then
     t=""; while IFS= read -r f; do t+=" | $(basename "$f"): $(tail -1 "$f" | cut -c1-"$LAST_LINE_CHARS")"; done < <(logs)
-    "$N" "$S" "[watch $L] ENDED at $(date +%T).${t:0:$ENDED_CHARS}${NOTE:+ Next: $NOTE}"; exit 0
+    tell "[watch $L] ENDED at $(date +%T).${t:0:$ENDED_CHARS}${NOTE:+ Next: $NOTE}"; exit 0
   fi
   sleep "$POLL_S"
 done

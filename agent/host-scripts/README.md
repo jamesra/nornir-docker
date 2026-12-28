@@ -21,8 +21,8 @@ skill for how to read the scores.
 
 | Script | What |
 |---|---|
-| `watch_job.sh [-m MARKER -n COUNT] [-s] [-t NOTE] "<session>" "<label>" "<done-check>"\|- [<log or 'glob'> ...]` | Run in tmux. One message on the first failure lines in any log, or when done (done-check succeeds, or MARKER lines reach COUNT across all lane logs), then exit. Usage is in the script header. |
-| `Watch-Job.ps1`, `Notify-Session.ps1` | PowerShell 7 equivalents of the two scripts above, for Windows hosts. Same behaviour and messages; the log defaults to `<NORNIR_DOCKER_USER_ROOT>\Logs\nornir-build\notify.log` (`D:\Docker`). |
-| `notify_session.sh "<session>" "<text>"` | Sends text to a Claude session by name through a headless `claude -p` limited to SendMessage/ListAgents. Logged to `../notify.log`. |
+| `watch_job.sh [-m MARKER -n COUNT] [-s] [-t NOTE] "<session>" "<label>" "<done-check>"\|- [<log or 'glob'> ...]` | Run in tmux. One message on the first failure lines in any log, or when done (done-check succeeds, or MARKER lines reach COUNT across all lane logs), then exit. A message that cannot be delivered is saved as `FAILED-NOTICE-<label>-<time>.txt` beside the first log, and the Dispatcher is told. Usage is in the script header. |
+| `Watch-Job.ps1`, `Notify-Session.ps1` | PowerShell 7 equivalents of the two scripts above, for Windows hosts. Same messages, without the name lookup and the saved undelivered notices; the log defaults to `<NORNIR_DOCKER_USER_ROOT>\Logs\nornir-build\notify.log` (`D:\Docker`). |
+| `notify_session.sh "<session>" "<text>"` | Sends text to a Claude session by name through a headless `claude -p` limited to SendMessage/ListAgents. An earlier name of a local session is mapped to the name it is listed under now. Logged to `../notify.log`. |
 
 Tested 2026-11-10 (from RC1's pattern). See the `nornir-build-run` skill, section 4.
