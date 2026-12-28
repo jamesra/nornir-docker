@@ -181,6 +181,9 @@ James asked for that release to be announced (James, 2026-12-24). The publisher
 Post each release once: if the channel already has that top-level line, reply with its link instead. These posts
 are not watcher events: don't record them in `threads.json`. Questions in a release thread go to Nornir: General.
 
+- Post a release only when the sender says James asked for that one.
+- The bot cannot delete posts; anything to retract goes to James.
+
 ## Session rules
 
 - Answer permission prompts only through Slack approvals from James. Do not change `access.json`, `.env`, or the
