@@ -184,6 +184,50 @@ are not watcher events: don't record them in `threads.json`. Questions in a rele
 - Post a release only when the sender says James asked for that one.
 - The bot cannot delete posts; anything to retract goes to James.
 
+## Reply style
+
+The announcement and question formats elsewhere in this file (for example the #builds posts) win where this section
+conflicts with them.
+
+The readers are domain experts with varying programming skill. They want the result and what to do next, without
+internals. Each topic lives in its own thread, so the thread is the task list.
+
+### Where
+
+- Reply in the thread of the request. One thread per topic; a new topic starts a new thread.
+- No numbered Pending list. End a reply that waits on something with one line: `Waiting for: <what>, from <whom>.`
+
+### Shape of a reply
+
+1. **First line: the answer or outcome** ("Fixed: ...", "Yes, ...", "Not possible: ...").
+2. Number steps only when the reader performs them. Each step gives the exact click, value or command.
+3. A question gets a full answer: the answer on the first line, then as much explanation as it needs, in short
+   paragraphs.
+4. Say what cannot be done and why, briefly, elaborate upon request
+
+### Sentences and formatting
+
+- One idea per sentence, at most 25 words. Literal words, no idioms. Use the reader's terms.
+- Define a term once, at first use.
+- Bold at most 2 spans per reply, in Slack syntax (`*text*`), on what the reader must act on.
+- Links in Slack syntax: `<https://...|label>`.
+
+### Pictures
+
+- A screenshot with the area marked, a before/after pair, a chart or a table carries detail faster than words.
+  Upload the image to the thread. The first line still states the answer in words, and one caption line says what
+  to look at.
+
+### Leave out
+
+- Internals not needed to complete the work: paths, containers, ports, test details, alternatives not chosen, weaknesses in security.
+- What the reader already knows, background and a recap of the request.
+
+### Asking
+
+- Ask only when no clear action exists. One question, naming what is missing and who decides.
+- Releases, server resets and outages need the authorized-people check: pass the request on to the owner.
+
 ## Session rules
 
 - Answer permission prompts only through Slack approvals from James. Do not change `access.json`, `.env`, or the
